@@ -198,44 +198,21 @@
   container: record-detail / inline-size;
 }
 .record-row { cursor: pointer; height: 72px; }
-/* 高亮由现有单元格生成并相对整行定位；直接放在 tr 上会形成匿名列，挤乱表格。 */
-.record-row[data-record-state="active"] { position: relative; background: transparent; }
+/* 画布放入现有单元格并相对整行定位，避免直接插入 tr 形成匿名列。 */
+.record-row[data-record-state="active"] { position: relative; isolation: isolate; background: transparent; }
 .record-row[data-record-state="active"]:hover { background: transparent; }
-.record-row[data-record-state="active"] > td:last-child::before,
-.record-row[data-record-state="active"] > td:last-child::after {
-  content: "";
+.record-row-mist {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
   pointer-events: none;
-  background-size: 140% 100%;
-  filter: blur(7px);
   clip-path: inset(0);
-  opacity: .65;
 }
-/* 两层疏密不同的边缘雾团错相漂移，中央留白，裁剪模糊避免染到相邻记录。 */
-.record-row[data-record-state="active"] > td:last-child::before {
-  background-image:
-    radial-gradient(ellipse 24% 46% at 16% 0%, color-mix(in srgb, var(--primary) 22%, transparent), transparent 78%),
-    radial-gradient(ellipse 30% 40% at 68% 100%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 80%),
-    radial-gradient(ellipse 18% 34% at 90% 0%, color-mix(in srgb, var(--primary) 14%, transparent), transparent 80%);
-}
-.record-row[data-record-state="active"] > td:last-child::after {
-  background-image:
-    radial-gradient(ellipse 28% 42% at 32% 100%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 80%),
-    radial-gradient(ellipse 22% 48% at 75% 0%, color-mix(in srgb, var(--primary) 20%, transparent), transparent 78%),
-    radial-gradient(ellipse 16% 38% at 4% 60%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 80%);
-  background-position: 100% 50%;
-}
-@keyframes record-row-mist {
-  from { background-position: 0% 50%; opacity: .45; }
-  to { background-position: 100% 50%; opacity: .8; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .record-row[data-record-state="active"] > td:last-child::before,
-  .record-row[data-record-state="active"] > td:last-child::after { animation: record-row-mist 8s ease-in-out infinite alternate; }
-  .record-row[data-record-state="active"] > td:last-child::after { animation-delay: -5s; animation-direction: alternate-reverse; }
-  .record-row[data-record-state="active"]:nth-child(even) > td:last-child::before { animation-delay: -3s; }
-  .record-row[data-record-state="active"]:nth-child(even) > td:last-child::after { animation-delay: -7s; }
+/* 图形加速不可用时保留静态状态强调，不影响真实请求及整行点击。 */
+.record-row-mist:not([data-mist-ready]) {
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 .record-row[data-record-state="active"] .record-model { color: var(--primary); }
 .record-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

@@ -32,6 +32,7 @@
   import Filter from "./Filter.svelte";
   import Detail from "./Detail.svelte";
   import { elapsedClock } from "./elapsed-clock.svelte";
+  import { rowMist } from "./row-mist";
   import {
     states,
     executions,
@@ -459,7 +460,7 @@
                     <small class="record-value" aria-label={`倍率后费用 ${recordMoney(row.cost)}`}>{recordMoney(row.cost)}</small>
                   </div>
                 {/if}</Table.Cell
-              ><Table.Cell>{@render timingCell(row)}</Table.Cell></Table.Row
+              ><Table.Cell>{#if row.state === "active"}<canvas class="record-row-mist" use:rowMist aria-hidden="true"></canvas>{/if}{@render timingCell(row)}</Table.Cell></Table.Row
             >{/each}</Table.Body
         ></Table.Root
       >
