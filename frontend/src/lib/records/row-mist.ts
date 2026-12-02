@@ -1,4 +1,4 @@
-/** 雾场着色器沿用已确认的体积雾：多深度叠加、柔和受光，整行均可经过雾团。 */
+/** 雾场保留整行自然翻卷；浅色通透、深色使用深蓝灰受光，避免泛白盖住表格。 */
 const fragmentSource = `
 precision highp float;
 varying vec2 uv;
@@ -40,13 +40,19 @@ void main() {
     float d=density(p);
     float shadow=density(p+vec3(-.32,.42,-.24));
     float lit=clamp(.52+(d-shadow)*1.5,.12,1.);
-    vec3 color=mix(vec3(.51,.68,.88),vec3(.91,.96,1.),lit);
+    // 浅深外观分别配色，深色亮部也保持蓝灰，不把浅色白烟直接叠上去。
+    vec3 lightColor=mix(vec3(.60,.75,.92),vec3(.94,.97,1.),lit);
+    vec3 darkColor=mix(vec3(.10,.15,.22),vec3(.24,.34,.48),lit);
+    vec3 color=mix(lightColor,darkColor,dark);
     float alpha=1.-exp(-d*.24);
     sum+=transmission*alpha*color;
     transmission*=1.-alpha;
   }
   float opacity=1.-transmission;
-  gl_FragColor=vec4(sum/max(opacity,.001),opacity*mix(.55,.21,dark));
+  // 流动疏密只随雾场变化，不与边框或中央位置绑定，避免整行始终被均匀涂亮。
+  float pocket=smoothstep(.22,.62,fbm(vec3(q*.9,time*.12)));
+  float presence=mix(.20,1.,pocket);
+  gl_FragColor=vec4(sum/max(opacity,.001),opacity*presence*mix(.36,.48,dark));
 }`;
 
 /** 顶点覆盖离屏画布，实际九列布局由原有表格负责。 */

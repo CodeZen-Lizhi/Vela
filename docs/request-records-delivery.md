@@ -463,3 +463,9 @@ Ego实际App壳隔离样例中，同一模型无标签/一枚/两枚标签测量
 需求同步：已更新 Aether 权威 `docs/tasks/11-07-desktop-rewrite/request-records.md` 的 RR-R02 状态说明及 RR-A11，将旧“上下边缘缓慢漂移、中央留白”替换为整行自然雾蓝体积雾。该外部需求文件在本轮开始前已是未跟踪文件，未将其整份加入 Vela 提交。
 
 范围限制：本轮仅前端效果，未改网关和数据库，未替换已安装 App，也未对原生 MyGo WebView 实测。
+
+### 2026-12-02：浅深色融合调整
+
+用户反馈整行雾气尤其在暗色下泛白、不融入软件。本次保留原雾团及运动速度，浅色改为更通透的淡雾蓝；暗色单独使用深蓝灰受光色，不再叠加浅色近白亮部。增加随雾场变化的局部疏密，减轻整行持续涂亮的感觉；中央仍可有雾经过，不恢复位置留白。
+
+Svelte 检查 0 错误、0 警告；Ego 实际 RecordsPage 隔离样例核对 1200px 浅深色与 820px 深色截图，九列不变，中央在 1 秒内继续变化。截图为 `.cache/mist-acceptance/light-soft.png`、`dark-soft.png`、`dark-soft820.png`。需求同步至 Aether `request-records.md` 的 RR-R02、RR-A11，明确浅色通透与暗色深蓝灰、无大片白烟的验收要求。本轮未替换已安装 App，未对原生 MyGo WebView 实测。
