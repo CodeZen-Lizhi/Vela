@@ -224,7 +224,7 @@ func (s *Store) Begin(ctx context.Context, in Input) (context.Context, func(erro
 	var body map[string]any
 	_ = json.Unmarshal(in.Body, &body)
 	r.Effort, _ = body["reasoning_effort"].(string)
-	r.Tier, _ = body["service_tier"].(string)
+	r.Tier = requestTier(body["service_tier"], in.Headers, in.Protocol)
 	if reasoning, ok := body["reasoning"].(map[string]any); ok && r.Effort == "" {
 		r.Effort, _ = reasoning["effort"].(string)
 	}

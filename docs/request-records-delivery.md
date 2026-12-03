@@ -469,3 +469,14 @@ Ego实际App壳隔离样例中，同一模型无标签/一枚/两枚标签测量
 用户反馈整行雾气尤其在暗色下泛白、不融入软件。本次保留原雾团及运动速度，浅色改为更通透的淡雾蓝；暗色单独使用深蓝灰受光色，不再叠加浅色近白亮部。增加随雾场变化的局部疏密，减轻整行持续涂亮的感觉；中央仍可有雾经过，不恢复位置留白。
 
 Svelte 检查 0 错误、0 警告；Ego 实际 RecordsPage 隔离样例核对 1200px 浅深色与 820px 深色截图，九列不变，中央在 1 秒内继续变化。截图为 `.cache/mist-acceptance/light-soft.png`、`dark-soft.png`、`dark-soft820.png`。需求同步至 Aether `request-records.md` 的 RR-R02、RR-A11，明确浅色通透与暗色深蓝灰、无大片白烟的验收要求。本轮未替换已安装 App，未对原生 MyGo WebView 实测。
+
+
+## 2026-12-03：补充 Codex Fast 请求识别
+
+用户反馈 Codex 小闪电已开启，但使用记录未显示 Fast。当前真实请求报文未取得，本轮针对源码已确认的采集缺口修复：OpenAI Responses / Chat Completions 入口在请求体未明确提供 `service_tier` 时，从 `x-codex-routing-hint` 的 `tier` 参数补充档位；正文明确值优先，WebSocket 每轮消息中的 `default` 可覆盖旧握手头的 `priority`。保留协议原值，未知、冲突头和其他协议不误报。诊断出站从完整正文解析档位，避免超过 1 MiB 快照上限后丢失。采集不改写真实正文、头和响应，上游响应 default 不覆盖请求选择，响应档位继续可从原文独立读取；未增加响应档位摘要字段或修改上游计费结算规则。
+
+外部源码核对：Codex 官方 [路由提示头实现](https://github.com/openai/codex/blob/main/codex-rs/core/src/client.rs)；Sub2API 的 [openai_routing_hint.go](https://github.com/Wei-Shaw/sub2api/blob/main/backend/internal/service/openai_routing_hint.go) 根据最终出站模型/档位生成提示头，[service_tier_billing.go](https://github.com/Wei-Shaw/sub2api/blob/main/backend/internal/service/service_tier_billing.go) 区分请求、响应与计费档位，并针对 Codex OAuth 返回 default 保留请求档位；New API 的 [relay_info.go](https://github.com/QuantumNous/new-api/blob/main/relay/common/relay_info.go) 在非透传模式且渠道未允许 service_tier 时移除该字段。这些是各项目的处理方式，不据此断言用户当前链路经过了这些网关。
+
+验证：恢复旧识别入口后，新增回归明确复现只有路由头与大正文末尾档位均漏记；补齐后通过。`go test ./internal/records ./internal/scheduling -count=1` 共 267 项通过；`go test ./internal/app -run TestFastRecords -count=1` 两项通过，保留真实鉴权网关、加密配置、调度、HTTP/SSE、双端 WebSocket 和 SQLite 重读。HTTP 验证头部 Fast 识别及转发不注入正文；WebSocket 同一物理连接验证 priority → default → priority，三轮上游均返回 default，列表与详情仍保存各轮请求选择并保留响应原文。`go vet ./internal/records ./internal/app` 通过，Diff 空白检查通过。自检未发现本轮改动引入的阻断问题。
+
+需求同步：Aether 权威 request-records.md 的 RR-R02 和 RR-A01 已补充请求档位语义、头部补充规则、WebSocket 优先级和验证条件。未打包、替换或重启日常 Vela，未实测当前 Codex 桌面请求或原生页面；当前结果证明补充采集路径正确，不宣称已定位用户这条真实请求的漏记原因。
