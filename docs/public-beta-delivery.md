@@ -104,3 +104,14 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 发布前全仓Go测试和6项发布测试通过，待发布源码Gitleaks扫描无命中；最终候选包签名与版本、完整资产SHA256验证通过，实际生产App隔离启动后正常退出0、SQLite完整性为ok。沿用此前DMG自安装、界面及真实HTTP签名更新/重启证据；本轮未调用付费供应商、未替换日常应用。Apple Developer ID签名/公证、其他机器首次Gatekeeper行为和既有未覆盖性能指标继续保持明示。
 
 本次使用本机macOS打包和更新签名，GitHub负责分发；未配置GitHub Actions在线打包，正式更新私钥未上传GitHub。已安装不含更新入口的旧包需先用本版DMG安装，安装相同版本不会重复升级，未来更高版本可通过应用内更新获取。
+
+
+## v0.1.0-beta.17 发布（2026-12-03）
+
+用户授权打包并发布供应用内更新。Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.17 ，draft=false、prerelease=true，macOS arm64；标签源码提交 `459a9845d0b793482a6fa07d012a534b281752b1`，候选从干净源码构建，内含 Fast 请求档位识别补充、诊断大正文档位采集及整行雾气主题调整。根版本与前端、锁文件、生成的 Go buildinfo、App 及更新清单一致。
+
+发布前 `go test ./...` 共874项通过，发布脚本6项通过，版本/许可检查通过。正式候选构建成功，Svelte零错误零警告，保留既有大chunk提示；App代码签名、更新包Ed25519签名、包大小及源码元数据由release:prepare验证通过。11项资产上传后逐项与GitHub资产大小和SHA256比对一致，再公开为测试版。首次上传遇到TLS错误，保持草稿后补传并完成校验，没有公开不完整资产。
+
+公开后不带认证下载更新JSON、tar.gz与SHA256SUMS，均与本地摘要一致；远端更新包重新用源码公钥验签通过。隔离生产模式MyGo更新器以beta.16检查正式GitHub源时返回403；响应头确认当前出口匿名API额度remaining=0，并非清单缺失。移除代理环境变量复查仍为同一限流结果。因此本轮未取得旧版自动发现beta.17的成功证据，不能宣称完整更新流程已实测通过；线上资产已齐备，网络额度恢复后可从设置检查更新。未替换或重启日常应用，未再次执行原生更新替换，也未做Apple公证。
+
+证据位于 `.cache/release-beta17/`，候选位于 `build/release/0.1.0-beta.17/darwin-arm64/`。需求同步：无需更新，本轮沿用既有R55应用内更新发布契约；Fast识别需求已在本轮前同步RR-R02、RR-A01。
