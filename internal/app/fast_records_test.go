@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -36,9 +37,13 @@ func waitTierRecords(t *testing.T, history *records.Store, count int) []records.
 	}
 }
 
-// TestFastRecordsHTTP 验证带鉴权的 HTTP 网关完整链路识别路由头，且响应 default 不覆盖客户端请求档位。
+// TestFastRecordsHTTP 验证鉴权网关识别 priority 并按 fast 价格结算，响应 default 不覆盖客户端选择。
 func TestFastRecordsHTTP(t *testing.T) {
 	f := newExecutionFixture(t)
+	// 真实模型仅提供 fast 价格，路由头 priority 必须按别名结算。
+	if _, err := f.catalog.DB().Exec(`UPDATE models SET document=json_set(document,'$.pricing',json('{"base":[{"key":"input","price":2},{"key":"output","price":10}],"modes":[{"name":"fast","rates":[{"key":"input","price":4},{"key":"output","price":20}]}]}')) WHERE id='model-1'`); err != nil {
+		t.Fatal(err)
+	}
 	history, err := records.New(f.catalog.DB())
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +67,9 @@ func TestFastRecordsHTTP(t *testing.T) {
 	rows := waitTierRecords(t, history, 1)
 	if rows[0].Tier != "priority" {
 		t.Fatalf("HTTP Fast 未被识别: %q", rows[0].Tier)
+	}
+	if rows[0].Cost == nil || rows[0].StandardCost == nil || math.Abs(*rows[0].Cost-0.00008) > 1e-12 || math.Abs(*rows[0].StandardCost-0.00008) > 1e-12 {
+		t.Fatalf("HTTP priority 未使用 fast 计价: cost=%v standard=%v", rows[0].Cost, rows[0].StandardCost)
 	}
 }
 

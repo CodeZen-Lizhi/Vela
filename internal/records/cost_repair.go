@@ -10,7 +10,7 @@ import (
 )
 
 // costRepairMarker 保证共享计价规则修正只扫描一次，后续启动不为历史未知项重复解析全部正文。
-const costRepairMarker = "records-cost-repair-v1"
+const costRepairMarker = "records-cost-repair-v2"
 
 // attemptCostSnapshot 保存修复前的尝试费用事实，用于只调整对应的 Key 累计差值。
 type attemptCostSnapshot struct {
@@ -132,7 +132,7 @@ func adjustRequestTotals(ctx context.Context, tx *sql.Tx, s *Store, r Record) er
 	return nil
 }
 
-// repairMissingCosts 一次性恢复因可选价格维度未启用而被误判未知的历史请求费用。
+// repairMissingCosts 一次性恢复可选价格维度及 priority/fast 别名导致的历史未知费用，并使概览按修正结果重建。
 func (s *Store) repairMissingCosts(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -201,6 +201,10 @@ func (s *Store) repairMissingCosts(ctx context.Context) error {
 		if len(batch) < 256 {
 			break
 		}
+	}
+	// 费用与概览失效标记同事务提交，避免升级后长期保留旧的未知金额累计。
+	if _, err = tx.ExecContext(ctx, `DELETE FROM settings WHERE name='records-overview-v2'`); err != nil {
+		return fmt.Errorf("标记费用概览重建: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO settings(name,document) VALUES(?,'done')`, costRepairMarker); err != nil {
 		return fmt.Errorf("记录费用修复完成标记: %w", err)

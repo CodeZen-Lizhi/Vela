@@ -16,6 +16,7 @@
   } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button";
   import { Badge } from "$lib/components/ui/badge";
+  import TierBadge from "./TierBadge.svelte";
   import * as InputGroup from "$lib/components/ui/input-group";
   import * as Table from "$lib/components/ui/table";
   import * as Select from "$lib/components/ui/select";
@@ -511,7 +512,7 @@
   <div class="record-model-line" data-column-line>
     <Hint overflowOnly text={row.model || "未知模型"}>{#snippet children(hintProps4)}<strong {...hintProps4} class="record-model" data-column-text>{row.model || "未知模型"}</strong>{/snippet}</Hint>
     {#if row.effort}<Badge variant="parameter">{row.effort}</Badge>{/if}
-    {#if row.tier && row.tier.toLowerCase() !== "standard"}<Badge variant="parameter">{row.tier}</Badge>{/if}
+    <TierBadge tier={row.tier} />
   </div>
   <Hint overflowOnly text={`→ ${row.upstreamModel || "—"}`}>{#snippet children(hintProps5)}<small {...hintProps5} class="record-truncate" data-column-line data-column-text >→ {row.upstreamModel || "—"}</small>{/snippet}</Hint>
 {/snippet}

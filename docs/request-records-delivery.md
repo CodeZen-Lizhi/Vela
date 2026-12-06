@@ -480,3 +480,11 @@ Svelte 检查 0 错误、0 警告；Ego 实际 RecordsPage 隔离样例核对 12
 验证：恢复旧识别入口后，新增回归明确复现只有路由头与大正文末尾档位均漏记；补齐后通过。`go test ./internal/records ./internal/scheduling -count=1` 共 267 项通过；`go test ./internal/app -run TestFastRecords -count=1` 两项通过，保留真实鉴权网关、加密配置、调度、HTTP/SSE、双端 WebSocket 和 SQLite 重读。HTTP 验证头部 Fast 识别及转发不注入正文；WebSocket 同一物理连接验证 priority → default → priority，三轮上游均返回 default，列表与详情仍保存各轮请求选择并保留响应原文。`go vet ./internal/records ./internal/app` 通过，Diff 空白检查通过。自检未发现本轮改动引入的阻断问题。
 
 需求同步：Aether 权威 request-records.md 的 RR-R02 和 RR-A01 已补充请求档位语义、头部补充规则、WebSocket 优先级和验证条件。未打包、替换或重启日常 Vela，未实测当前 Codex 桌面请求或原生页面；当前结果证明补充采集路径正确，不宣称已定位用户这条真实请求的漏记原因。
+
+### 2026-12-06：统一 Fast 标识与 priority 计费别名
+
+用户确认 `priority` 就是 `fast`。列表与详情复用现有 parameter Badge，统一显示 Lucide 闪电及 Fast，悬停仍保留原始协议档位。计费在同名模式缺失时兼容另一种写法，已有同名价格优先；模式倍率、上下文阶梯及未知档位边界保持有效。历史费用修复标记升级至 v2，按请求开始时的价格快照重算，并在同一事务中使旧概览失效，随后重建累计。权威 request-records.md 的 RR-R02 与 RR-A07 已同步。
+
+验证：`go test ./internal/records -count=1`、`go test ./internal/app -run TestFastRecords -count=1`、`go vet ./internal/records ./internal/app` 通过；Svelte 检查 0 错误、0 警告，记录显示测试 3 项通过。回归覆盖双向别名、同名优先、模式倍率与阶梯、未知档位不套价，以及旧迁移已完成后的历史恢复、请求/Key/概览一致、失败回滚与重复启动幂等。真实鉴权 HTTP/SSE 网关请求仅携带 priority 路由头，模型仅有 fast 价格时，落库的实际与标准费用均为 $0.000080。
+
+日常数据库的隔离副本恢复 1101 条未知费用，未知条数从 1818 降至 717；截图时间段 6 条请求均恢复两种金额，二次启动累计金额不变。Ego 浏览器以隔离副本导出的只读查询结果挂载实际 RecordsPage 和 Detail，检查列表两行金额以及两处闪电 Fast 标识，标签高 16px、图标宽 12px，实际截图无裁切；此为浏览器组件与隔离数据验证，未替换或重启日常桌面应用，也未写入日常数据库。临时核对页面、测试与数据库副本已清理。本次自检未发现阻断问题。

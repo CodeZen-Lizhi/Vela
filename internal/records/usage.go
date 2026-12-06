@@ -231,7 +231,7 @@ type pricingPlan struct {
 	factor float64
 }
 
-// selectPricingPlan 选择处理模式、上下文阶梯和分时倍率；未知模式或无效时段不能猜测默认价。
+// selectPricingPlan 选择处理模式、上下文阶梯和分时倍率；priority 与 fast 互为别名，精确名称优先，未知模式不猜测默认价。
 func selectPricingPlan(p models.Pricing, multiplier *float64, tier string, contextTokens int64, started time.Time) (pricingPlan, bool) {
 	if multiplier == nil {
 		return pricingPlan{}, false
@@ -239,8 +239,20 @@ func selectPricingPlan(p models.Pricing, multiplier *float64, tier string, conte
 	plan := pricingPlan{rates: p.Base, tiers: p.Tiers, factor: *multiplier}
 	if tier != "" && tier != "standard" && tier != "default" && tier != "auto" {
 		found := false
+		// 优先保留来源显式配置；仅缺少同名模式时使用 Fast 的另一种协议写法。
+		matchedTier := tier
+		if tier == "priority" || tier == "fast" {
+			exact := slices.ContainsFunc(p.Modes, func(mode models.Mode) bool { return mode.Name == tier })
+			if !exact {
+				if tier == "priority" {
+					matchedTier = "fast"
+				} else {
+					matchedTier = "priority"
+				}
+			}
+		}
 		for _, mode := range p.Modes {
-			if mode.Name != tier {
+			if mode.Name != matchedTier {
 				continue
 			}
 			found = true

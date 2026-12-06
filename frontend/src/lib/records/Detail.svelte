@@ -5,6 +5,7 @@
   import { tick } from "svelte";
   import { Button } from "$lib/components/ui/button";
   import { Badge } from "$lib/components/ui/badge";
+  import TierBadge from "./TierBadge.svelte";
   import * as Card from "$lib/components/ui/card";
   import * as Sheet from "$lib/components/ui/sheet";
   import * as Collapsible from "$lib/components/ui/collapsible";
@@ -138,7 +139,7 @@
           {#if record}
             <Hint overflowOnly text={record.model}>{#snippet children(hintProps0)}{#if record}<Badge {...hintProps0} variant="neutral" class="max-w-full truncate">{record.model || "未知模型"}</Badge>{/if}{/snippet}</Hint>
             {#if record.effort}<Badge variant="parameter">{record.effort}</Badge>{/if}
-            {#if record.tier && record.tier !== "standard"}<Badge variant="parameter">{record.tier}</Badge>{/if}
+            <TierBadge tier={record.tier} />
             <Badge variant={record.state === "failed" ? "negative" : record.state === "success" ? "positive" : record.state === "local" ? "warning" : "processing"}>{label(states, record.state)}{lastStatus ? ` · ${lastStatus}` : ""}</Badge>
             <Badge variant={record.stream || record.transport === "websocket" ? "transport" : "metadata"}>{record.transport === "websocket" ? "WebSocket" : record.stream ? "HTTP 流式" : "HTTP 标准"}</Badge>
           {/if}
