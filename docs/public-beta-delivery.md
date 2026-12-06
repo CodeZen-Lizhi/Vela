@@ -115,3 +115,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 公开后不带认证下载更新JSON、tar.gz与SHA256SUMS，均与本地摘要一致；远端更新包重新用源码公钥验签通过。隔离生产模式MyGo更新器以beta.16检查正式GitHub源时返回403；响应头确认当前出口匿名API额度remaining=0，并非清单缺失。移除代理环境变量复查仍为同一限流结果。因此本轮未取得旧版自动发现beta.17的成功证据，不能宣称完整更新流程已实测通过；线上资产已齐备，网络额度恢复后可从设置检查更新。未替换或重启日常应用，未再次执行原生更新替换，也未做Apple公证。
 
 证据位于 `.cache/release-beta17/`，候选位于 `build/release/0.1.0-beta.17/darwin-arm64/`。需求同步：无需更新，本轮沿用既有R55应用内更新发布契约；Fast识别需求已在本轮前同步RR-R02、RR-A01。
+
+## v0.1.0-beta.18 发布（2026-12-06）
+
+按用户“线上打包一版”的要求，沿用本机 macOS arm64 签名构建、GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.18 。发布时间为北京时间 2026-12-06 14:36:11，draft=false、prerelease=true。标签源码为 `768a5192e1883e43b5a4e2eb85d8c9c1f458d9d7`，包含 `dc7e9fe` 的 Fast 显示、priority/fast 计费别名和历史金额恢复修复；从干净源码构建，未使用 allow-dirty。
+
+版本同步及许可检查、6 项发布脚本测试、`go test ./... -count=1` 均通过。正式构建成功，Svelte 0 错误、0 警告；App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。11 项资产先传至草稿，逐项比对 GitHub 返回的大小与 SHA256，通过后公开为测试版。不带认证从公开地址下载更新 JSON、tar.gz 和 SHA256SUMS，与本地摘要完全一致；下载后的更新包重新使用源码公钥验签通过。
+
+候选目录：`build/release/0.1.0-beta.18/darwin-arm64/`；远端校验记录：`.cache/release-beta18/`。未替换或重启日常 Vela，未执行原生自动更新安装；未配置云端构建或 Apple 公证。需求同步：无需更新，本轮沿用既有应用内更新发布契约，Fast 规则已在前一实施轮同步权威 request-records.md 的 RR-R02、RR-A07。
