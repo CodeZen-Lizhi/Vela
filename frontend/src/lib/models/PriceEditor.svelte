@@ -11,6 +11,7 @@
   import * as Field from "$lib/components/ui/field";
   import type { Mode, Pricing, Rate } from "$lib/generated/mygo";
   import RateFields from "./RateFields.svelte";
+  import ModePrices from "./ModePrices.svelte";
   import { groupNames, newRate, modeLabel } from "./display";
   /** 完整价格草稿，按实际计费语义分组，恢复由父级统一处理。 */
   let {
@@ -232,6 +233,8 @@
                           value={mode.multiplier ?? ""}
                           readonly={readOnly}
                           oninput={(e) => {
+                            // 清空已保存的倍率时仍保留倍率口径，避免误切为显式价格。
+                            multiplierModes.set(mode, true);
                             const value = e.currentTarget.valueAsNumber;
                             mode.multiplier = Number.isFinite(value)
                               ? value
@@ -243,7 +246,9 @@
                   </div>
                 </Field.Field>
               </Field.FieldGroup>
-              {#if !usesMultiplier(mode)}<RateFields
+              {#if usesMultiplier(mode)}
+                <ModePrices {pricing} multiplier={mode.multiplier} />
+              {:else}<RateFields
                   bind:rates={mode.rates}
                   {readOnly} allowAdd={manual} {kind}
                 />

@@ -5,6 +5,7 @@
   import * as Table from "$lib/components/ui/table";
   import ModelCapabilities from "./ModelCapabilities.svelte";
   import PriceSummary from "./PriceSummary.svelte";
+  import ModePrices from "./ModePrices.svelte";
   import {
     dateLabel,
     modeLabel,
@@ -186,8 +187,12 @@
                       >{mode.multiplier}×</Badge
                     >{:else}<span>显式价格</span>{/if}
                 </div>
-                {#if mode.rates.length}{@render rates(mode.rates)}{/if}
-                {#if mode.tiers.length}{@render tiers(mode.tiers)}{/if}
+                {#if mode.multiplier !== null}
+                  <ModePrices {pricing} multiplier={mode.multiplier} />
+                {:else}
+                  {#if mode.rates.length}{@render rates(mode.rates)}{/if}
+                  {#if mode.tiers.length}{@render tiers(mode.tiers)}{/if}
+                {/if}
               </div>
             {/each}
           </section>
