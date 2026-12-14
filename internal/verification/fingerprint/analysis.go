@@ -24,17 +24,19 @@ func (d *Detector) score(outputs []Output, strict bool) (analysis *Analysis, err
 		}
 	}()
 	det, models := d.detector, d.bank.Models
-	parsed := make([][]int, len(outputs))
+	scored := make([][]int, len(outputs))
 	diagnostics := make([]Diagnostic, len(outputs))
 	var accepted [][]int
 	for i, output := range outputs {
-		parsed[i] = ParseNumbers(output.Text)
+		parsed := ParseNumbers(output.Text)
 		minimum := minimumNumbers(output.ExpectedCount)
-		ok := len(parsed[i]) >= minimum
-		diagnostics[i] = Diagnostic{Index: i, ParsedNumbers: len(parsed[i]), MinimumNumbers: minimum, Accepted: ok,
+		ok := len(parsed) >= minimum
+		diagnostics[i] = Diagnostic{Index: i, ParsedNumbers: len(parsed), MinimumNumbers: minimum, Accepted: ok,
 			RawOutOfRangeCount: rawOutOfRange(output.Text)}
+		// 诊断保留实际写出的数量；排名只使用与参考回答一致的请求数量。
+		scored[i] = requestedNumbers(parsed, output.ExpectedCount)
 		if ok {
-			accepted = append(accepted, parsed[i])
+			accepted = append(accepted, scored[i])
 		}
 	}
 	used := len(accepted)
@@ -117,7 +119,7 @@ func (d *Detector) score(outputs []Output, strict bool) (analysis *Analysis, err
 		return notModel(), nil
 	}
 	a.Decision = "scored"
-	if ranked(parsed) != nil {
+	if ranked(scored) != nil {
 		return nil, errScoringFailed
 	}
 	if a.Calibration != nil {

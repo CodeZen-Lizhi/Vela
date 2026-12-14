@@ -244,7 +244,7 @@ func repeatedSampleNumbers(outputs []fingerprint.Output) bool {
 
 // detect 保持固定请求与上游评分；三条样本有效且未发现重复序列、置信度不低于75%时，才比较预期身份。
 func (m *Manager) detect(ctx context.Context, d *fingerprint.Detector, target VerificationTarget) VerificationReport {
-	report := VerificationReport{ID: identity(target), Target: target, AlgorithmVersion: "lm-detector/a7e9d3056e019827904dd50722c20b4a0c896738", DataVersion: d.BuiltAt(), Conclusion: "insufficient", State: "complete", Candidates: []VerificationCandidate{}, Samples: make([]VerificationSample, 3)}
+	report := VerificationReport{ID: identity(target), Target: target, AlgorithmVersion: "lm-detector/dbd87fdc57e20a7f4409e54f24009154968ee680", DataVersion: d.BuiltAt(), Conclusion: "insufficient", State: "complete", Candidates: []VerificationCandidate{}, Samples: make([]VerificationSample, 3)}
 	challenges, err := fingerprint.GenerateChallenges(3)
 	if err != nil {
 		report.State = "failed"
