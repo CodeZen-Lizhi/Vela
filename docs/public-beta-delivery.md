@@ -139,3 +139,19 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可检查、6 项发布脚本测试、`go test ./... -count=1` 885 项、Svelte 0 错误/0 警告及安装器测试均通过。正式构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。11 项资产先传至草稿，下载后逐项通过同批 SHA256SUMS，随后公开为测试版。
 
 公开后不带认证下载更新 JSON、tarball、DMG 和 SHA256SUMS，均与本地摘要一致；下载后的更新包重新使用源码公钥验签通过。候选目录为 `build/release/0.1.0-beta.20/darwin-arm64/`，公开下载校验记录为 `.cache/release-beta20-public-20261214182503/`。匿名 GitHub API 复查受出口限流返回 403，但 Release 页面资产直链可正常下载并通过完整校验。未替换或重启日常 Vela，未执行原生自动更新安装；未配置云端构建或 Apple 公证。需求同步：模型管理需求已在实施轮更新，本轮沿用既有应用内更新发布契约。
+
+## 更新检查限流修复（2026-12-14）
+
+用户截图反馈设置页检查更新显示 `GET https://api.github.com/repos/CodeZen-Lizhi/Vela/releases?... 403 Forbidden`。只读请求复现并确认当前出口匿名 GitHub REST API 配额为 `0/60`，不是 Release 资产缺失或签名问题。模型指纹、更新包签名、发布源固定为官方仓库和用户手动确认重启规则保持不变，未新增令牌或云端服务。
+
+实现利用 MyGo 0.8.3 的 `SetSource`：匿名读取该仓库固定的公开 `releases.atom` 动态，按语义版本选择符合条件的测试版或正式版，再读取该版本 Release 中原有的签名更新清单，下载与安装仍由 MyGo 使用内置公钥校验。正式构建忽略测试版，测试构建同时接受测试版与正式版；外部域名、其他仓库和非官方资产路径会被拒绝。已发布的 beta.20 仍运行旧更新检查；本次发布的 beta.21 包含此修复，需手动安装 beta.21 DMG 后才能从应用内检查后续更新。
+
+验证：`go test -race ./internal/updates -count=1` 7 项通过，覆盖 API 返回 403 时仍通过 Atom 选择最高版本、正式版过滤测试版、无正式版本不请求测试包及拒绝外部资产地址；`go vet ./internal/updates ./internal/app`、`npm run check`（Svelte 0 错误/0 警告）及 `go test ./... -count=1` 889 项通过。使用当前修复源码构建隔离 App，在真实 MyGo 原生窗口点击“设置 → 常规 → 应用更新 → 检查更新”，实际显示“当前已是最新可用版本。”，未再出现 403。原生联调未替换日常 Vela，未执行更新下载或安装。
+
+## v0.1.0-beta.21 发布（2026-12-14）
+
+按用户继续线上打包的要求，沿用本机 macOS arm64 签名构建与 GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.21 。发布时间为北京时间 2026-12-14 18:34:06，draft=false、prerelease=true。标签源码为 `5deed63cb9118a8b31966c40adff09b16c01aa7d`，包含应用更新检查改用公开 Releases Atom 源、签名校验与频道过滤保持不变的修复；从干净标签源码构建，未使用 allow-dirty。
+
+版本同步、许可检查、6 项发布脚本测试、`go test ./... -count=1` 889 项、Svelte 0 错误/0 警告及安装器测试均通过。正式构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。11 项资产先传至草稿，下载后逐项通过同批 SHA256SUMS，随后公开为测试版。
+
+公开后不带认证下载更新 JSON、tarball、DMG 和 SHA256SUMS，均与本地摘要一致；下载后的更新包重新使用源码公钥验签通过。候选目录为 `build/release/0.1.0-beta.21/darwin-arm64/`，公开下载校验记录为 `.cache/release-beta21-public-20261214183411/`。使用该正式候选启动隔离 App，在真实 MyGo 窗口点击“设置 → 常规 → 应用更新 → 检查更新”，显示“当前已是最新可用版本。”，未出现 403。beta.20 的旧检查逻辑仍可能显示 403，需本版 DMG 手动安装后进入新的更新链路。未替换或重启日常 Vela，未执行原生自动更新安装；未配置云端构建或 Apple 公证。
