@@ -123,3 +123,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步及许可检查、6 项发布脚本测试、`go test ./... -count=1` 均通过。正式构建成功，Svelte 0 错误、0 警告；App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。11 项资产先传至草稿，逐项比对 GitHub 返回的大小与 SHA256，通过后公开为测试版。不带认证从公开地址下载更新 JSON、tar.gz 和 SHA256SUMS，与本地摘要完全一致；下载后的更新包重新使用源码公钥验签通过。
 
 候选目录：`build/release/0.1.0-beta.18/darwin-arm64/`；远端校验记录：`.cache/release-beta18/`。未替换或重启日常 Vela，未执行原生自动更新安装；未配置云端构建或 Apple 公证。需求同步：无需更新，本轮沿用既有应用内更新发布契约，Fast 规则已在前一实施轮同步权威 request-records.md 的 RR-R02、RR-A07。
+
+## v0.1.0-beta.19 发布（2026-12-14）
+
+按用户“线上打包一版”的要求，沿用本机 macOS arm64 签名构建与 GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.19 。发布时间为北京时间 2026-12-14 17:33:15，draft=false、prerelease=true。标签源码为 `44776ba8b8cc86be5dd3112af30ab540040d4bb5`，包含 84 个参考模型的指纹库更新、上游评分与题目语言同步，以及倍率模式价格明细修复；从干净源码构建，未使用 allow-dirty。
+
+版本同步、许可检查、6 项发布脚本测试、`go test ./... -count=1` 883 项、Svelte 0 错误/0 警告及安装器测试均通过。正式构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。11 项资产先传至草稿，逐项比对 GitHub 返回的大小与 SHA256，通过后公开为测试版。
+
+公开后不带认证下载更新 JSON、tarball、DMG 和 SHA256SUMS，均与本地摘要一致；下载后的更新包重新使用源码公钥验签通过。候选目录为 `build/release/0.1.0-beta.19/darwin-arm64/`，远端校验记录为 `.cache/release-beta19/release.json`。未替换或重启日常 Vela，未执行原生自动更新安装；未配置云端构建或 Apple 公证。需求同步：无需更新，本轮沿用既有应用内更新发布契约。
