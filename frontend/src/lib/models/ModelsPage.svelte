@@ -4,8 +4,7 @@
   import { onMount, tick } from "svelte";
   import { isMyGo } from "mygo-runtime";
   import {
-    CloudDownload,
-    PencilLine,
+    Plus,
     RefreshCw,
     Search,
     Eye,
@@ -20,6 +19,10 @@
   import { Button } from "$lib/components/ui/button";
   import * as Select from "$lib/components/ui/select";
   import * as InputGroup from "$lib/components/ui/input-group";
+  import * as ToggleGroup from "$lib/components/ui/toggle-group";
+  import ModelBrand from "./ModelBrand.svelte";
+  import CatalogLink from "./CatalogLink.svelte";
+  import { pricingReady } from "./pricing-ready";
   import ModelCapabilities from "./ModelCapabilities.svelte";
   import PriceSummary from "./PriceSummary.svelte";
   import ModelDetails from "./ModelDetails.svelte";
@@ -37,8 +40,12 @@
   import { kinds, dateLabel, modelInitial } from "./display";
   /** 手动同步结果复用应用外壳的通知，后台检查不弹通知。 */
   let { notify }: { notify: (message: string) => void } = $props();
+  /** 点击关联时冻结待比较的模型和来源快照，由服务端校验版本。 */
+  let linking = $state<Model | null>(null);
   let models = $state<Model[]>([]),
     catalog = $state<CatalogEntry[]>([]);
+  /** 根据精确来源区分同名目录项。 */
+  const added = $derived(new Set(models.map((model) => model.sourceKey).filter(Boolean)));
   let query = $state(""),
     kind = $state("");
   let loading = $state(true),
@@ -52,6 +59,8 @@
   let disposed = false;
   /** 本地读取失败独立展示，成功轮询后清除，不覆盖用户操作错误。 */
   let pollError = $state("");
+  /** 目录下载错误与手动草稿独立，避免异步失败干扰填写。 */
+  let catalogError = $state("");
   /** 表单打开时的有效价格快照，服务端据此按组识别本次用户修改。 */
   let originalPricing = $state<Pricing | undefined>();
   let createOriginalPricing = $state<Pricing | undefined>();
@@ -79,7 +88,7 @@
     models.filter(
       (m) =>
         (!kind || kind === "all" || m.kind === kind) &&
-        `${m.name} ${m.modelId} ${m.family} ${m.providerName} ${m.capabilities.map((c) => capabilityLabel(c)).join(" ")}`
+        `${m.name} ${m.modelId} ${m.family} ${m.providerName} ${m.manufacturerName ?? ""} ${m.capabilities.map((c) => capabilityLabel(c)).join(" ")}`
           .toLowerCase()
           .includes(query.toLowerCase()),
     ),
@@ -102,10 +111,28 @@
       loading = false;
     }
   }
-  /** 直接打开手动创建表单，不加载在线目录；取消不写入。 */
-  function openManual(): void {
-    selectForCreate(null);
-    addOpen = true;
+  /** 手动添加沿用搜索词，目录继续挂载以保留筛选和滚动位置。 */
+  function openManual(id = ""): void {
+    selectForCreate(null, id);
+  }
+  /** 仅资料齐全的候选可以直接保存，缺价时交给用户补充或明确跳过。 */
+  async function quickAdd(entry: CatalogEntry): Promise<void> {
+    if (busy) return;
+    if (!entry.name.trim() || !entry.modelId || !pricingReady(entry.kind, entry.pricing)) {
+      selectForCreate(entry);
+      return;
+    }
+    busy = true;
+    dialogError = "";
+    try {
+      const saved = await VelaService.addModel(entry.providerId, entry.modelId);
+      models = [saved, ...models.filter((model) => model.id !== saved.id)];
+      notify(`已添加 ${saved.name}`);
+    } catch (e) {
+      dialogError = message(e);
+    } finally {
+      busy = false;
+    }
   }
   /** 每次打开都读取本地目录缓存，已存在候选不等待后台联网检查。 */
   async function openCatalog(): Promise<void> {
@@ -113,22 +140,23 @@
     createEntry = null;
     addOpen = true;
     dialogError = "";
+    catalogError = "";
     catalogLoading = true;
     try {
       catalog = await VelaService.modelCatalog();
     } catch (e) {
-      dialogError = message(e);
+      catalogError = message(e);
     } finally {
       catalogLoading = false;
     }
   }
   /** 仅构造独立创建草稿，取消不写入；entry 为空表示手动创建。 */
-  function selectForCreate(entry: CatalogEntry | null): void {
+  function selectForCreate(entry: CatalogEntry | null, id = ""): void {
     createEntry = entry;
     createSourceUpdated = false;
     dialogError = "";
     const pricing: Pricing = {base: [], tiers: [], modes: [], schedules: [], baseline: "", images: [], videos: []};
-    createDraft = {id: "", revision: 0, editRevision: 0, modelId: entry?.canonicalId.split("/")[1] || entry?.modelId || "", name: entry?.name ?? "", family: entry?.family ?? "", kind: entry?.kind ?? "chat", context: entry?.context ?? 0, capabilities: [...(entry?.capabilities ?? [])], providerId: entry?.providerId ?? "", providerName: entry?.providerName ?? "手动创建", sourceModelId: entry?.modelId ?? "", canonicalId: entry?.canonicalId ?? "", official: entry?.official ?? false, sourceAvailable: !!entry, source: entry ? "basellm" : "", sourceKey: entry?.sourceKey ?? "", warnings: [...(entry?.warnings ?? [])], syncedAt: "", pricing: entry ? structuredClone($state.snapshot(entry.pricing)) : pricing, sourcePricing: entry ? structuredClone($state.snapshot(entry.pricing)) : pricing, overrides: []};
+    createDraft = {id: "", revision: 0, editRevision: 0, modelId: entry?.canonicalId.split("/").slice(1).join("/") || entry?.modelId || id, name: entry?.name ?? "", family: entry?.family ?? "", kind: entry?.kind ?? "chat", context: entry?.context ?? 0, capabilities: [...(entry?.capabilities ?? [])], providerId: entry?.providerId ?? "", providerName: entry?.providerName ?? "手动创建", sourceModelId: entry?.modelId ?? "", canonicalId: entry?.canonicalId ?? "", official: entry?.official ?? false, sourceAvailable: !!entry, source: entry ? "basellm" : "", sourceKey: entry?.sourceKey ?? "", warnings: [...(entry?.warnings ?? [])], syncedAt: "", pricing: entry ? structuredClone($state.snapshot(entry.pricing)) : pricing, sourcePricing: entry ? structuredClone($state.snapshot(entry.pricing)) : pricing, overrides: []};
     createOriginalPricing = entry ? structuredClone($state.snapshot(entry.pricing)) : structuredClone(pricing);
   }
   /** 返回目录丢弃未提交草稿，保留目录筛选和滚动位置；焦点回到搜索框。 */
@@ -140,13 +168,19 @@
     catalogPanel?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
   }
   /** 最终创建一次提交名称与本地价格，失败保留草稿。 */
-  async function add(event: SubmitEvent): Promise<void> {
+  async function add(event: SubmitEvent, skipPricing: boolean): Promise<void> {
     event.preventDefault();
     if (!createDraft) return;
     busy = true;
     dialogError = "";
     try {
-      await VelaService.createModel({providerId: createEntry?.providerId ?? "", modelId: createDraft.modelId, sourceModelId: createEntry?.modelId ?? "", name: createDraft.name, kind: createDraft.kind, pricing: createDraft.pricing, originalPricing: createOriginalPricing});
+      await VelaService.createModel({
+        skipPricing,
+        manufacturerId: createDraft.manufacturerId ?? "",
+        manufacturerName: createDraft.manufacturerName ?? "",
+        context: createDraft.context,
+        capabilities: createDraft.capabilities,
+        providerId: createEntry?.providerId ?? "", modelId: createDraft.modelId, sourceModelId: createEntry?.modelId ?? "", name: createDraft.name, kind: createDraft.kind, pricing: createDraft.pricing, originalPricing: createOriginalPricing});
       await load();
       addOpen = false;
     } catch (e) {
@@ -190,7 +224,7 @@
     editorOpen = true;
   }
   /** 保存后重读；失败保留草稿并刷新列表，取消重开时可取得最新版本。 */
-  async function save(event: SubmitEvent): Promise<void> {
+  async function save(event: SubmitEvent, skipPricing: boolean): Promise<void> {
     event.preventDefault();
     if (!draft) return;
     busy = true;
@@ -201,6 +235,7 @@
         revision: draft.revision,
         editRevision: draft.editRevision,
         name: draft.name,
+        skipPricing,
         pricing: draft.pricing,
         originalPricing,
         originalSourcePricing,
@@ -311,8 +346,8 @@
         ? await VelaService.modelCatalog()
         : null;
       if (disposed) return;
-      models = nextModels;
-      if (nextCatalog) catalog = nextCatalog;
+      if (!busy) models = nextModels;
+      if (nextCatalog) { catalog = nextCatalog; catalogError = ""; }
       // 检查成功、304 和失败均会推进代次，仅价格内容变化才提示当前模型来源更新。
       if (editorOpen && draft?.providerId && originalSourcePricing) {
         const latest = nextModels.find((model) => model.id === draft?.id);
@@ -400,14 +435,7 @@
           variant="outline"
           size="sm"
           disabled={busy || !isMyGo()}
-          onclick={() => void openCatalog()}><CloudDownload />在线添加</Button
-        >
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || !isMyGo()}
-          onclick={openManual}><PencilLine />手动创建</Button
-        >
+          onclick={() => void openCatalog()}><Plus />添加模型</Button>
       </div>
     </div>
     <!-- 独立滚动区需要键盘焦点，支持方向键与翻页键浏览列表。 -->
@@ -433,18 +461,14 @@
               variant="outline"
               disabled={!isMyGo()}
               onclick={() => void openCatalog()}
-              ><CloudDownload />在线添加</Button
-            >
-            <Button variant="outline" disabled={!isMyGo()} onclick={openManual}
-              ><PencilLine />手动创建</Button
-            >
+              ><Plus />添加模型</Button>
           </div>{/if}
       </div>
     {:else}<Table.Root class="model-table"
         ><Table.Header
           ><Table.Row
             ><Table.Head>模型</Table.Head><Table.Head>能力</Table.Head
-            ><Table.Head data-align="number">目录价格</Table.Head><Table.Head data-align="control"
+            ><Table.Head data-align="number">模型价格</Table.Head><Table.Head data-align="control"
               >操作</Table.Head
             ></Table.Row
           ></Table.Header
@@ -452,18 +476,15 @@
           >{#each filtered as model (model.id)}<Table.Row
               ><Table.Cell class="model-main-cell">
                 <div class="model-identity">
-                  <span
-                    class="model-brand"
-                    data-brand={model.canonicalId.split("/")[0]}
-                    aria-hidden="true"
-                    >{modelInitial(
-                      model.name,
-                      brand(model),
-                      !model.providerId,
-                    )}</span
-                  >
+                  <ModelBrand id={model.manufacturerId || model.canonicalId.split("/")[0] || model.providerId}
+                    initial={modelInitial(model.name, brand(model), !model.providerId)} />
                   <div class="model-identity-copy">
-                    <strong>{model.name}</strong>
+                    <div class="flex min-w-0 items-center gap-2">
+                      <strong>{model.name}</strong>
+                      {#if model.catalogMatch && !model.matchIgnored}
+                        <Button variant="live" size="xs" disabled={busy} title="在线目录已收录此模型，点击查看价格及模型信息差异" onclick={() => (linking = model)}>可关联</Button>
+                      {/if}
+                    </div>
                     <div class="model-id-row">
                       <Hint overflowOnly text={model.modelId}>{#snippet children(hintProps0)}<code {...hintProps0} >{model.modelId}</code>{/snippet}</Hint>
                       <Button onclick={() => void copyModelId(model)}
@@ -485,7 +506,10 @@
                   pricing={model.pricing}
                   kind={model.kind}
                   modified={model.overrides.length > 0}
-                /></Table.Cell
+                />
+                {#if !pricingReady(model.kind, model.pricing)}
+                  <span class="text-xs text-muted-foreground">{model.pricing.base.length ? "基础价格不完整" : "基础价格未设置"}</span>
+                {/if}</Table.Cell
               ><Table.Cell data-align="control"
                 ><div class="model-row-actions">
                   <Button
@@ -534,57 +558,34 @@
       ? "flex max-h-[86dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(760px,88vw)]"
       : "flex h-[min(86dvh,720px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(920px,88vw)]"}
   >
-    <Dialog.Header class="h-16 shrink-0 flex-row items-center gap-3 border-b px-6 pr-16"
-      >{#if createDraft && createEntry}<Button variant="ghost" size="sm" disabled={busy} onclick={() => void returnToCatalog()}><ArrowLeft data-icon="inline-start" />返回</Button>{/if}<Dialog.Title
-        >{createDraft
-          ? createEntry
-            ? "确认模型"
-            : "手动创建模型"
-          : "在线添加模型"}</Dialog.Title
-      ><Dialog.Description class="sr-only"
-        >{createDraft && !createEntry
-          ? "填写目录外模型的名称、模型 ID、类型和价格"
-          : "从 basellm 在线目录选择模型，确认后创建"}</Dialog.Description
-      ></Dialog.Header
-    >
-    {#if createDraft && !createEntry}
-      <div class="flex min-h-0 flex-1 flex-col">
-        <ModelEditor
-          bind:model={createDraft}
-          sourceUpdated={createSourceUpdated}
-          {busy}
-          error={dialogError}
-          mode={createEntry ? "online" : "manual"}
-          onsave={add}
-          onrestore={restore}
-          onclose={() => (addOpen = false)}
-        />
-      </div>
-    {:else}
-      <div bind:this={catalogPanel} class={createDraft ? "hidden" : "flex min-h-0 flex-1 flex-col px-6 pt-5"}>
-        <ModelCatalog
-          {catalog}
-          loading={catalogLoading}
-          {busy}
-          error={dialogError}
-          onretry={() => void openCatalog()}
-          onselect={selectForCreate}
-        />
-      </div>
-      {#if createDraft}
-        <div class="flex min-h-0 flex-1 flex-col">
-          <ModelEditor
-            bind:model={createDraft}
-            sourceUpdated={createSourceUpdated}
-            {busy}
-            error={dialogError}
-            mode="online"
-            onsave={add}
-            onrestore={restore}
-            onclose={() => (addOpen = false)}
-          />
-        </div>
+    <Dialog.Header class="h-16 shrink-0 flex-row items-center gap-4 border-b px-6 pr-16">
+      {#if createEntry}
+        <Button variant="ghost" size="sm" disabled={busy} onclick={() => void returnToCatalog()}><ArrowLeft />返回</Button>
       {/if}
+      <Dialog.Title>{createEntry ? "查看配置" : "添加模型"}</Dialog.Title>
+      {#if !createEntry}
+        <ToggleGroup.Root type="single" variant="segmented" size="sm" spacing={1} aria-label="添加方式"
+          value={createDraft ? "manual" : "online"} disabled={busy}
+          onValueChange={(value) => {
+            if (value === "manual") openManual();
+            if (value === "online") void returnToCatalog();
+          }}>
+          <ToggleGroup.Item value="online">在线选择</ToggleGroup.Item>
+          <ToggleGroup.Item value="manual">手动添加</ToggleGroup.Item>
+        </ToggleGroup.Root>
+      {/if}
+      <Dialog.Description class="sr-only">选择目录模型或手动填写模型资料与价格</Dialog.Description>
+    </Dialog.Header>
+    <div bind:this={catalogPanel} class={createDraft ? "hidden" : "flex min-h-0 flex-1 flex-col px-6 pt-5"}>
+      <ModelCatalog {catalog} {added} loading={catalogLoading} {busy} error={dialogError || catalogError}
+        onretry={() => void openCatalog()} onmanual={openManual} onadd={quickAdd} onselect={selectForCreate} />
+    </div>
+    {#if createDraft}
+      <div class="flex min-h-0 flex-1 flex-col">
+        <ModelEditor bind:model={createDraft} {models} sourceUpdated={createSourceUpdated}
+          {busy} error={dialogError} mode={createEntry ? "online" : "manual"}
+          onsave={add} onrestore={restore} onclose={() => (addOpen = false)} />
+      </div>
     {/if}
   </Dialog.Content>
 </Dialog.Root>
@@ -604,7 +605,7 @@
     >
     {#if draft && readOnly}
       <div class="scroll-quiet min-h-0 overflow-y-auto p-6">
-        <ModelDetails model={draft} />
+        <ModelDetails model={draft} onlink={() => { editorOpen = false; linking = draft; }} />
       </div>
       <Dialog.Footer class="shrink-0 border-t px-6 py-3.5"
         ><Button variant="outline" onclick={() => (editorOpen = false)}
@@ -624,6 +625,15 @@
       </div>{/if}
   </Dialog.Content></Dialog.Root
 >
+{#if linking?.catalogMatch}
+  <CatalogLink model={linking} entry={linking.catalogMatch} onclose={() => (linking = null)}
+    ondone={(updated, ignored) => {
+      linking = null;
+      models = models.map((m) => m.id === updated.id ? updated : m);
+      notify(ignored ? "已忽略此匹配" : "已关联在线目录");
+      void load();
+    }} />
+{/if}
 <Dialog.Root bind:open={deleteOpen}
   ><Dialog.Content
     ><Dialog.Header

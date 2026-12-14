@@ -152,6 +152,14 @@ type Pricing struct {
 
 // Model 保持本地稳定身份与来源身份分离；SourceAvailable 记录最近目录是否仍包含此来源模型。
 type Model struct {
+	// ManufacturerID、ManufacturerName 记录手动选择的模型厂商，不构成价格同步来源。
+	ManufacturerID   string `json:"manufacturerId,omitempty"`
+	ManufacturerName string `json:"manufacturerName,omitempty"`
+	// IgnoredSourceKey 按精确目录身份持久化忽略选择，不影响详情主动关联。
+	IgnoredSourceKey string `json:"ignoredSourceKey,omitempty"`
+	// CatalogMatch、MatchIgnored 仅在界面读取时由本机缓存计算，不写入模型配置。
+	CatalogMatch *CatalogEntry `json:"catalogMatch,omitempty"`
+	MatchIgnored bool          `json:"matchIgnored,omitempty"`
 	// Source 价格目录来源名称；旧记录未标明时为空。
 	Source string `json:"source"`
 	// SourceKey 目录原始键，用于跟随同一来源条目同步。
@@ -172,9 +180,9 @@ type Model struct {
 	Family string `json:"family"`
 	// Kind chat、image、video 或 vector 类型。
 	Kind string `json:"kind"`
-	// Context 来源声明的上下文 Token 上限；零表示未知。
+	// Context 来源或用户声明的上下文 Token 上限；零表示未知。
 	Context int `json:"context"`
-	// Capabilities 来源声明的输入类型、思考与工具能力。
+	// Capabilities 来源或用户声明的输入类型、思考与工具能力。
 	Capabilities []string `json:"capabilities"`
 	// ProviderID 价格来源供应商的稳定标识，不是用户中转站配置。
 	ProviderID string `json:"providerId"`
@@ -238,6 +246,8 @@ type CatalogEntry struct {
 
 // Edit 仅开放显示名称及价格，不接受调用方改写来源、身份或修改保护标记。
 type Edit struct {
+	// SkipPricing 由用户明确确认暂不补齐基础价格，保留已知单价。
+	SkipPricing bool `json:"skipPricing"`
 	// EditRevision 打开草稿时的手动编辑版本，用于检测其他用户编辑。
 	EditRevision int64 `json:"editRevision"`
 	// OriginalPricing 打开草稿时的价格快照；缺失时沿用旧版提交契约。
@@ -274,6 +284,14 @@ type Proxy struct {
 
 // Create 提交创建草稿，目录资料由服务端读取，空来源表示手动创建。
 type Create struct {
+	// ManufacturerID、ManufacturerName 记录手动选择的模型厂商，不构成价格同步来源。
+	ManufacturerID   string `json:"manufacturerId,omitempty"`
+	ManufacturerName string `json:"manufacturerName,omitempty"`
+	// SkipPricing 由用户明确确认暂不补齐基础价格，保留已知单价。
+	SkipPricing bool `json:"skipPricing"`
+	// Context 为手动选择的上下文 Token 上限，零表示未知；Capabilities 为空时能力未知。
+	Context      int      `json:"context,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
 	// OriginalPricing 在线确认时看到的来源价格快照；手动创建或旧版提交可省略。
 	OriginalPricing *Pricing `json:"originalPricing,omitempty"`
 	// ProviderID 精确目录来源；为空时不关联任何目录。

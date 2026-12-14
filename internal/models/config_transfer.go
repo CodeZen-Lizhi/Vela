@@ -83,6 +83,8 @@ func (s *Store) ImportConfiguration(ctx context.Context, tx *sql.Tx, values []Mo
 	}
 	identities := map[string]string{}
 	for _, m := range values {
+		// 候选仅来自本机目录，导入文件不能指定列表的匹配结果。
+		m.CatalogMatch, m.MatchIgnored = nil, false
 		sourceID := m.ID
 		old, exists := byName[m.ModelID]
 		if sameID, found := byID[m.ID]; found && sameID.ModelID != m.ModelID {

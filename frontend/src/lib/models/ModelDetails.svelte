@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Model, Rate, Tier } from "$lib/generated/mygo";
+  import { Button } from "$lib/components/ui/button";
+  import { brands } from "./brands";
   import { Badge } from "$lib/components/ui/badge";
   import { Separator } from "$lib/components/ui/separator";
   import * as Table from "$lib/components/ui/table";
@@ -17,7 +19,9 @@
   } from "./display";
 
   /** 只读详情按原型展示身份、能力与已提供价格，不复用编辑表单。 */
-  let { model }: { model: Model } = $props();
+  let { model, onlink }: { model: Model; onlink: () => void } = $props();
+  /** 厂商身份与在线价格来源分开，手动创建也使用同一套厂商标志。 */
+  const brand = $derived(brands.find((item) => item.id === (model.manufacturerId || model.canonicalId.split("/")[0] || model.providerId)));
   /** 当前本地有效规则，包含已保存的修改。 */
   const pricing = $derived(model.pricing);
   /** 生效星期使用与后端相同的周日到周六顺序。 */
@@ -65,17 +69,21 @@
 <div class="model-details">
   {#each model.warnings ?? [] as warning}<p class="detail-note" role="status">{warning}</p>{/each}
   <header class="detail-identity">
-    <span
-      class="model-brand"
-      data-brand={model.canonicalId.split("/")[0]}
-      aria-hidden="true">{modelInitial(
-        model.name,
-        model.providerName,
-        !model.providerId,
-      )}</span
-    >
+    {#if brand}
+      <img src={brand.logo} alt="" class="size-11 shrink-0 object-contain" />
+    {:else}
+      <span
+        class="model-brand"
+        data-brand={model.canonicalId.split("/")[0]}
+        aria-hidden="true">{modelInitial(
+          model.name,
+          model.providerName,
+          !model.providerId,
+        )}</span
+      >
+    {/if}
     <div>
-      <p class="detail-eyebrow">{model.providerName}</p>
+      <p class="detail-eyebrow">{model.manufacturerName || brand?.label || model.providerName}</p>
       <h2>{model.name}</h2>
     </div>
   </header>
@@ -107,6 +115,9 @@
         {model.providerId ? `${model.source || "历史目录"} · ${model.providerName}` : '手动创建'}{model.providerId && !model.sourceAvailable
           ? "（来源已下架，保留本地配置）"
           : ""}
+        {#if model.catalogMatch}
+          <Button variant="link" size="table-inline" onclick={onlink}>关联在线目录</Button>
+        {/if}
       </dd>
     </div>
     <div>
@@ -132,7 +143,7 @@
 
   <section class="detail-pricing" aria-labelledby="detail-price-title">
     <header class="detail-price-heading">
-      <h3 id="detail-price-title">目录价格</h3>
+      <h3 id="detail-price-title">模型价格</h3>
       <PriceSummary
         {pricing}
         kind={model.kind}

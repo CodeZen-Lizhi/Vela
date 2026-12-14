@@ -21,7 +21,7 @@ func (s *VelaService) ListModels(ctx context.Context) ([]models.Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return store.List(ctx)
+	return store.ListWithMatches(ctx)
 }
 
 // ModelCatalog 加载真实目录，价格缺失保持未知。
@@ -39,7 +39,7 @@ func (s *VelaService) AddModel(ctx context.Context, providerID, modelID string) 
 	if err != nil {
 		return models.Model{}, err
 	}
-	return store.Add(ctx, providerID, modelID)
+	return store.QuickAdd(ctx, providerID, modelID)
 }
 
 // UpdateModel 保存名称与完整价格草稿，并保持来源修改保护。
@@ -48,7 +48,7 @@ func (s *VelaService) UpdateModel(ctx context.Context, edit models.Edit) (models
 	if err != nil {
 		return models.Model{}, err
 	}
-	return store.Update(ctx, edit)
+	return store.ConfirmUpdate(ctx, edit)
 }
 
 // DeleteModel 删除统一模型及其供应商关联、映射和 Key 模型权限，调用方先展示确认。
@@ -93,7 +93,7 @@ func (s *VelaService) CreateModel(ctx context.Context, draft models.Create) (mod
 	if err != nil {
 		return models.Model{}, err
 	}
-	return store.Create(ctx, draft)
+	return store.ConfirmCreate(ctx, draft)
 }
 
 // ModelCatalogStatus 返回目录缓存和后台更新状态，不访问网络。
@@ -112,4 +112,13 @@ func (s *VelaService) CheckModelCatalog() (models.CatalogStatus, error) {
 		return models.CatalogStatus{}, err
 	}
 	return store.CheckCatalog(), nil
+}
+
+// LinkModel 校验界面所见的匹配快照，按选择忽略、保留本地价格关联或采用目录价格关联。
+func (s *VelaService) LinkModel(ctx context.Context, id string, revision int64, entry models.CatalogEntry, action string) (models.Model, error) {
+	store, err := s.modelStore()
+	if err != nil {
+		return models.Model{}, err
+	}
+	return store.Link(ctx, id, revision, entry, action)
 }

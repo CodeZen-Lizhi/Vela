@@ -258,3 +258,26 @@ func validatePricing(p Pricing) error {
 	}
 	return nil
 }
+
+// errMissingPricing 让用户在补价和明确接受未知费用之间选择。
+var errMissingPricing = errors.New("请补齐基础价格，或勾选「暂不设置价格」")
+
+// pricingReady 仅检查已经通过金额与单位校验的价格，显式零价也属于已配置。
+func pricingReady(kind string, p Pricing) bool {
+	keys := map[string]bool{}
+	for _, r := range p.Base {
+		keys[r.Key] = true
+	}
+	pair := keys["input"] && keys["output"]
+	switch kind {
+	case "chat":
+		return pair
+	case "vector":
+		return keys["input"] || keys["per_request"]
+	case "image":
+		return pair || keys["per_image"] || keys["image_output"] || len(p.Images) > 0
+	case "video":
+		return pair || keys["per_second"] || len(p.Videos) > 0
+	}
+	return false
+}

@@ -140,11 +140,18 @@ func (s *Store) save(ctx context.Context, m Model) (Model, error) {
 func (s *Store) Add(ctx context.Context, providerID, modelID string) (Model, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.add(ctx, providerID, modelID, nil)
+	return s.add(ctx, providerID, modelID, nil, false)
+}
+
+// QuickAdd 在同一写入锁下验证目录最新的基础价格并直接保存，缺价需改走确认表单。
+func (s *Store) QuickAdd(ctx context.Context, providerID, modelID string) (Model, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.add(ctx, providerID, modelID, nil, true)
 }
 
 // add 在写入锁内按来源模型 ID 构造模型，一次保存确认草稿与可信来源快照。
-func (s *Store) add(ctx context.Context, providerID, sourceModelID string, draft *Create) (Model, error) {
+func (s *Store) add(ctx context.Context, providerID, sourceModelID string, draft *Create, requirePricing bool) (Model, error) {
 	var entry *CatalogEntry
 	for i := range s.catalog {
 		e := &s.catalog[i]
@@ -189,6 +196,18 @@ func (s *Store) add(ctx context.Context, providerID, sourceModelID string, draft
 			}
 		}
 	}
+	if draft == nil && requirePricing {
+		if _, err := normalizeModelID(m.ModelID); err != nil {
+			return Model{}, err
+		}
+		m.Name = strings.TrimSpace(m.Name)
+		if m.Name == "" || len([]rune(m.Name)) > 80 {
+			return Model{}, errors.New("请在查看配置中填写 1～80 个字符的显示名称")
+		}
+	}
+	if requirePricing && !pricingReady(m.Kind, m.Pricing) {
+		return Model{}, errMissingPricing
+	}
 	return s.insert(ctx, m)
 }
 
@@ -212,6 +231,16 @@ func (s *Store) insert(ctx context.Context, m Model) (Model, error) {
 
 // Update 拒绝过期草稿，校验可编辑字段并按规则组设置修改保护，不更改来源身份。
 func (s *Store) Update(ctx context.Context, edit Edit) (Model, error) {
+	return s.update(ctx, edit, false)
+}
+
+// ConfirmUpdate 对用户编辑最终合并后的价格执行完整性检查。
+func (s *Store) ConfirmUpdate(ctx context.Context, edit Edit) (Model, error) {
+	return s.update(ctx, edit, !edit.SkipPricing)
+}
+
+// update 在并发版本检查和恢复来源之后校验实际要保存的价格。
+func (s *Store) update(ctx context.Context, edit Edit, requirePricing bool) (Model, error) {
 	edit.Name = strings.TrimSpace(edit.Name)
 	if edit.Name == "" || len([]rune(edit.Name)) > 80 {
 		return Model{}, errors.New("显示名称需为 1～80 个字符")
@@ -266,6 +295,9 @@ func (s *Store) Update(ctx context.Context, edit Edit) (Model, error) {
 			}
 		}
 		m.Overrides = remaining
+	}
+	if requirePricing && !pricingReady(m.Kind, edit.Pricing) {
+		return Model{}, errMissingPricing
 	}
 	m.Name = edit.Name
 	m.EditRevision++
@@ -335,6 +367,16 @@ func (s *Store) SetProxy(ctx context.Context, p Proxy) error {
 
 // Create 一次保存确认后的目录模型或手动模型，不提前落库。
 func (s *Store) Create(ctx context.Context, draft Create) (Model, error) {
+	return s.create(ctx, draft, false)
+}
+
+// ConfirmCreate 仅允许明确跳过的表单保存缺价模型，内部数据搬运仍兼容未知价格。
+func (s *Store) ConfirmCreate(ctx context.Context, draft Create) (Model, error) {
+	return s.create(ctx, draft, !draft.SkipPricing)
+}
+
+// create 从目录或手动字段构造本地模型，厂商信息独立于价格来源。
+func (s *Store) create(ctx context.Context, draft Create, requirePricing bool) (Model, error) {
 	draft.Name = strings.TrimSpace(draft.Name)
 	if draft.Name == "" || len([]rune(draft.Name)) > 80 {
 		return Model{}, errors.New("显示名称需为 1～80 个字符")
@@ -355,16 +397,38 @@ func (s *Store) Create(ctx context.Context, draft Create) (Model, error) {
 		if draft.SourceModelID == "" {
 			draft.SourceModelID = draft.ModelID
 		}
-		return s.add(ctx, draft.ProviderID, draft.SourceModelID, &draft)
+		return s.add(ctx, draft.ProviderID, draft.SourceModelID, &draft, requirePricing)
 	}
 	if !contains([]string{"chat", "image", "video", "vector"}, draft.Kind) {
 		return Model{}, errors.New("请选择模型类型")
+	}
+	if requirePricing && !pricingReady(draft.Kind, draft.Pricing) {
+		return Model{}, errMissingPricing
+	}
+	draft.ManufacturerID = strings.TrimSpace(draft.ManufacturerID)
+	draft.ManufacturerName = strings.TrimSpace(draft.ManufacturerName)
+	if draft.Context < 0 || draft.Context > 9007199254740991 || len(draft.ManufacturerID) > 256 || len([]rune(draft.ManufacturerName)) > 256 {
+		return Model{}, errors.New("请检查厂商和上下文窗口")
+	}
+	capabilities := []string{}
+	for _, capability := range draft.Capabilities {
+		if !contains([]string{"text", "image", "tools", "reasoning", "pdf", "audio", "video", "structured"}, capability) {
+			return Model{}, errors.New("未知的模型能力")
+		}
+		if !contains(capabilities, capability) {
+			capabilities = append(capabilities, capability)
+		}
 	}
 	id, err := newID()
 	if err != nil {
 		return Model{}, err
 	}
-	return s.insert(ctx, Model{ID: id, ModelID: draft.ModelID, Name: draft.Name, Kind: draft.Kind, ProviderName: "手动创建", Capabilities: []string{}, Pricing: draft.Pricing, SourcePricing: Pricing{}, Overrides: []string{}})
+	return s.insert(ctx, Model{
+		ID: id, ModelID: draft.ModelID, Name: draft.Name, Kind: draft.Kind,
+		ProviderName: "手动创建", ManufacturerID: draft.ManufacturerID, ManufacturerName: draft.ManufacturerName,
+		Context: draft.Context, Capabilities: capabilities,
+		Pricing: draft.Pricing, SourcePricing: Pricing{}, Overrides: []string{},
+	})
 }
 
 // normalizeModelID 清理本地统一模型 ID 的首尾空白，并拒绝空值、超过 256 字节或包含空白的输入。

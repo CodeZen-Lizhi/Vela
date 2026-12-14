@@ -10,6 +10,7 @@
   import { Switch } from "$lib/components/ui/switch";
   import * as Field from "$lib/components/ui/field";
   import type { Mode, Pricing, Rate } from "$lib/generated/mygo";
+  import BaseRates from "./BaseRates.svelte";
   import RateFields from "./RateFields.svelte";
   import ModePrices from "./ModePrices.svelte";
   import { groupNames, newRate, modeLabel } from "./display";
@@ -21,7 +22,7 @@
     kind,
     source,
     manual = false,
-    baseAlwaysVisible = false,
+    requirePrices = false,
     onrestore,
     openGroups = $bindable<string[]>(["base"]),
   }: {
@@ -30,8 +31,8 @@
     kind: string;
     source: Pricing;
     manual?: boolean;
-    /** 手动创建和编辑时，基础价格作为常驻表单区。 */
-    baseAlwaysVisible?: boolean;
+    /** 按模型类型要求完整基础价，主动跳过除外。 */
+    requirePrices?: boolean;
     readOnly?: boolean;
     overrides?: string[];
     onrestore?: (group: string) => void;
@@ -42,8 +43,10 @@
   const prefix = $props.id();
   /** 只显示来源或本地已存在的规则；手动补充独立收起，避免空规则占据创建页。 */
   let supplement = $state(false);
+  /** 默认填写缓存美元单价，也支持按输入单价的倍率换算。 */
+  let multiplier = $state(false);
   const visibleGroups = $derived(Object.entries(groupNames).filter(([group]) => {
-    if (group === "base") return !baseAlwaysVisible;
+    if (group === "base") return false;
     const key = group as "tiers" | "modes" | "schedules" | "images" | "videos";
     if (pricing[key].length || source[key].length) return true;
     return manual && supplement && (group === "images" ? kind === "image" : group === "videos" ? kind === "video" : ["tiers", "modes"].includes(group) ? kind === "chat" : true);
@@ -94,6 +97,10 @@
 
 {#snippet groupLabel(group: string, label: string | undefined)}
   {group === "modes" ? "处理模式" : label}
+  {#if group !== "base"}
+    {@const count = pricing[group as "tiers" | "modes" | "schedules" | "images" | "videos"].length}
+    <span class="ml-2 text-xs text-muted-foreground">{count ? `已配置 ${count} 条` : "未设置"}</span>
+  {/if}
   {#if overrides.includes(group)}<Badge variant="neutral">本地修改</Badge>{/if}
 {/snippet}
 
@@ -104,19 +111,23 @@
 {/snippet}
 
 <div class="price-editor">
-{#if baseAlwaysVisible}
+
   <section data-price-group="base" aria-labelledby={`${prefix}-base-heading`}>
-    <h3 id={`${prefix}-base-heading`} class="py-2.5 text-sm font-semibold">
+    <div class="flex flex-wrap items-center justify-between gap-2 py-2.5">
+      <h3 id={`${prefix}-base-heading`} class="text-sm font-semibold">
       {@render groupLabel("base", groupNames.base)}
-    </h3>
+      </h3>
+      {#if kind === "chat" && pricing.base.some(rate => rate.key === "input" && rate.price > 0)}
+        <Label variant="content"><Checkbox bind:checked={multiplier} />按输入价倍率填写缓存</Label>
+      {/if}
+    </div>
     <div class="pb-3">
-      <RateFields bind:rates={pricing.base} {readOnly} allowAdd={manual} {kind} />
+      <BaseRates bind:pricing {kind} manual={manual && supplement} {requirePrices} {multiplier} />
       {#if !readOnly && onrestore}
         <div class="mt-2 flex justify-end">{@render restoreButton("base")}</div>
       {/if}
     </div>
   </section>
-{/if}
 <Accordion.Root type="multiple" bind:value={openGroups}>
   {#each visibleGroups as [group, label]}
     <Accordion.Item value={group} data-price-group={group}>
@@ -127,9 +138,7 @@
         {@render restoreButton(group)}
       </div>
       <Accordion.Content class="pb-3">
-        {#if group === "base"}
-          <RateFields bind:rates={pricing.base} {readOnly} allowAdd={manual} {kind} />
-        {:else if group === "tiers"}
+        {#if group === "tiers"}
           <div class="flex flex-col gap-2">
             {#each pricing.tiers as tier, i}
               <div class="rule-block">
@@ -545,7 +554,7 @@
                 ])}>添加视频档位</Button
             >{/if}
         {/if}
-        {#if group !== "base" && group !== "schedules" && pricing[group as "tiers" | "modes" | "images" | "videos"].length === 0}<p
+        {#if group !== "schedules" && pricing[group as "tiers" | "modes" | "images" | "videos"].length === 0}<p
             class="mt-2 text-sm text-muted-foreground"
           >
             未提供，保持未知
@@ -556,7 +565,7 @@
 </Accordion.Root>
 </div>
 
-{#if manual && !readOnly}<Button variant="ghost" size="sm" class="mt-2" onclick={() => (supplement = !supplement)}>{supplement ? "收起补充规则" : "补充价格规则"}</Button>{/if}
+{#if manual && !readOnly}<Button variant="ghost" size="sm" class="mt-2" onclick={() => (supplement = !supplement)}>{supplement ? "收起未配置规则" : "更多价格规则"}</Button>{/if}
 
 <style>
   /* 规则内统一压缩标签与字段间距，输入控件沿用共享尺寸。 */

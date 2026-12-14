@@ -3,7 +3,8 @@
   import * as Alert from "$lib/components/ui/alert";
   import * as Empty from "$lib/components/ui/empty";
   import { Hint } from "$lib/components/ui/tooltip";
-  import { LayoutGrid, Search } from "@lucide/svelte";
+  import ModelBrand from "./ModelBrand.svelte";
+  import { LayoutGrid, Search, Plus, Check } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button";
   import * as Select from "$lib/components/ui/select";
   import * as InputGroup from "$lib/components/ui/input-group";
@@ -13,22 +14,8 @@
   import PriceSummary from "./PriceSummary.svelte";
   import { kinds } from "./display";
   import { searchCatalogEntries } from "./catalog-search";
-  import anthropicLogo from "$lib/assets/providers/anthropic.svg";
-  import openaiLogo from "$lib/assets/providers/openai.svg";
-  import googleLogo from "$lib/assets/providers/google.svg";
-  import xaiLogo from "$lib/assets/providers/xai.svg";
-  import metaLogo from "$lib/assets/providers/meta.svg";
-  import mistralLogo from "$lib/assets/providers/mistral.svg";
-  import deepseekLogo from "$lib/assets/providers/deepseek.svg";
-  import alibabaLogo from "$lib/assets/providers/alibaba.svg";
-  import moonshotLogo from "$lib/assets/providers/moonshotai.svg";
-  import zhipuLogo from "$lib/assets/providers/zhipuai.svg";
-  import minimaxLogo from "$lib/assets/providers/minimax.svg";
-  import volcengineLogo from "$lib/assets/providers/volcengine.svg";
-  import tencentLogo from "$lib/assets/providers/tencent-tokenhub.svg";
-  import stepfunLogo from "$lib/assets/providers/stepfun.svg";
-  import xiaomiLogo from "$lib/assets/providers/xiaomi.svg";
-
+  import { brands as officialVendors } from "./brands";
+  import * as Card from "$lib/components/ui/card";
   /** 目录只负责筛选与选择；创建仍由父级通过真实 Go 服务完成。 */
   let {
     catalog,
@@ -36,36 +23,19 @@
     busy,
     error,
     onretry,
-    onselect,
+    onselect, onadd, onmanual, added,
   }: {
     catalog: CatalogEntry[];
     loading: boolean;
     busy: boolean;
     error: string;
     onretry: () => void;
+    /** 已保存的来源标识、一键添加和携带搜索词手动添加。 */
+    added: Set<string>;
+    onadd: (entry: CatalogEntry) => void;
+    onmanual: (query: string) => void;
     onselect: (entry: CatalogEntry) => void;
   } = $props();
-  /**
-   * 厂商条只列热门官方厂商，顺序即展示顺序：id 为 basellm 供应商标识，label 为界面名称，logo 为本地品牌图标。
-   * 未列出的来源不在厂商条出现，仍可通过搜索选到。
-   */
-  const officialVendors = [
-    { id: "anthropic", label: "Anthropic", logo: anthropicLogo },
-    { id: "openai", label: "OpenAI", logo: openaiLogo },
-    { id: "google", label: "Google", logo: googleLogo },
-    { id: "xai", label: "xAI", logo: xaiLogo },
-    { id: "meta", label: "Meta", logo: metaLogo },
-    { id: "mistral", label: "Mistral", logo: mistralLogo },
-    { id: "deepseek", label: "DeepSeek", logo: deepseekLogo },
-    { id: "alibaba", label: "阿里通义", logo: alibabaLogo },
-    { id: "moonshotai", label: "月之暗面", logo: moonshotLogo },
-    { id: "zhipuai", label: "智谱", logo: zhipuLogo },
-    { id: "minimax", label: "MiniMax", logo: minimaxLogo },
-    { id: "volcengine", label: "火山方舟", logo: volcengineLogo },
-    { id: "tencent-tokenhub", label: "腾讯混元", logo: tencentLogo },
-    { id: "stepfun", label: "阶跃星辰", logo: stepfunLogo },
-    { id: "xiaomi", label: "小米", logo: xiaomiLogo },
-  ];
   /** 搜索词、所选厂商（空值表示尚未选择）与类型筛选；类型筛选始终生效。 */
   let query = $state(""),
     provider = $state(""),
@@ -161,20 +131,10 @@
     </div>
     <div class="catalog-grid scroll-quiet" bind:this={grid}>
       {#each matches.slice(0, 80) as entry (key(entry))}
-        <Button
-          variant="outline"
-          size="catalog" class="catalog-option"
-          disabled={busy || !!entry.problem}
-          aria-label={`选择 ${entry.name}，来源 ${entry.providerName}`}
-          onclick={() => onselect(entry)}
-        >
+        {@const saved = added.has(entry.sourceKey)}
+        <Card.Root class="min-w-0 gap-2 px-4 py-3">
           <div class="catalog-option-head">
-            <span
-              class="model-brand"
-              data-brand={entry.canonicalId.split("/")[0]}
-              aria-hidden="true"
-              >{entry.providerName.slice(0, 1).toUpperCase()}</span
-            >
+            <ModelBrand id={entry.canonicalId.split("/")[0] || entry.providerId} initial={entry.providerName.slice(0,1).toUpperCase()} />
             <div>
               <strong>{entry.name}</strong><span
                 >{entry.providerName} · {kinds[entry.kind]} · 上下文 {entry.context
@@ -192,11 +152,27 @@
               pricing={entry.pricing}
               kind={entry.kind}
             />{/if}
-        </Button>
+          {#if !entry.problem}
+            <div class="flex flex-wrap justify-end gap-2">
+              <Button variant="ghost" size="xs" disabled={busy} onclick={() => onselect(entry)}>查看配置</Button>
+              <Button variant="outline" size="xs" disabled={busy || saved} onclick={() => onadd(entry)}>
+                {#if saved}<Check />已添加{:else}<Plus />添加{/if}
+              </Button>
+            </div>
+          {/if}
+        </Card.Root>
       {/each}
-      {#if !matches.length}<Empty.Root>
-          <Empty.Title>没有匹配的模型</Empty.Title><span>尝试其他关键词、厂商或类型。</span>
-        </Empty.Root>{/if}
+      {#if !matches.length}
+        <Empty.Root class="col-span-full">
+          <Empty.Title>没有匹配的模型</Empty.Title>
+          <Empty.Description>可以调整筛选条件，或手动添加尚未收录的模型。</Empty.Description>
+          <Button variant="outline" disabled={busy} onclick={() => onmanual(query.trim())}><Plus />手动添加<span class="max-w-48 truncate">{query.trim()}</span></Button>
+        </Empty.Root>
+      {:else if query.trim()}
+        <div class="col-span-full text-center">
+          <Button variant="text" size="sm" disabled={busy} onclick={() => onmanual(query.trim())}>没有找到？手动添加</Button>
+        </div>
+      {/if}
       {#if matches.length > 80}<p class="catalog-more">
           显示前 80 项，请输入关键词缩小范围。
         </p>{/if}
@@ -262,6 +238,7 @@
     min-height: 0;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: max-content;
     align-content: start;
     gap: 10px;
     overflow-y: auto;
@@ -274,7 +251,7 @@
     gap: 9px;
     min-width: 0;
   }
-  .catalog-option-head .model-brand {
+  .catalog-option-head :global(.model-brand) {
     width: 30px;
     height: 30px;
     font-size: 16px;

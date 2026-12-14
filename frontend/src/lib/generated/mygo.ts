@@ -215,6 +215,14 @@ export interface ConfigurationPreview {
 
 /** Create 提交创建草稿，目录资料由服务端读取，空来源表示手动创建。 */
 export interface Create {
+  /** ManufacturerID、ManufacturerName 记录手动选择的模型厂商，不构成价格同步来源。 */
+  manufacturerId?: string;
+  manufacturerName?: string;
+  /** SkipPricing 由用户明确确认暂不补齐基础价格，保留已知单价。 */
+  skipPricing: boolean;
+  /** Context 为手动选择的上下文 Token 上限，零表示未知；Capabilities 为空时能力未知。 */
+  context?: number;
+  capabilities?: string[];
   /** OriginalPricing 在线确认时看到的来源价格快照；手动创建或旧版提交可省略。 */
   originalPricing?: Pricing;
   /** ProviderID 精确目录来源；为空时不关联任何目录。 */
@@ -233,6 +241,8 @@ export interface Create {
 
 /** Edit 仅开放显示名称及价格，不接受调用方改写来源、身份或修改保护标记。 */
 export interface Edit {
+  /** SkipPricing 由用户明确确认暂不补齐基础价格，保留已知单价。 */
+  skipPricing: boolean;
   /** EditRevision 打开草稿时的手动编辑版本，用于检测其他用户编辑。 */
   editRevision: number;
   /** OriginalPricing 打开草稿时的价格快照；缺失时沿用旧版提交契约。 */
@@ -338,6 +348,14 @@ export interface Mode {
 
 /** Model 保持本地稳定身份与来源身份分离；SourceAvailable 记录最近目录是否仍包含此来源模型。 */
 export interface Model {
+  /** ManufacturerID、ManufacturerName 记录手动选择的模型厂商，不构成价格同步来源。 */
+  manufacturerId?: string;
+  manufacturerName?: string;
+  /** IgnoredSourceKey 按精确目录身份持久化忽略选择，不影响详情主动关联。 */
+  ignoredSourceKey?: string;
+  /** CatalogMatch、MatchIgnored 仅在界面读取时由本机缓存计算，不写入模型配置。 */
+  catalogMatch?: CatalogEntry;
+  matchIgnored?: boolean;
   /** Source 价格目录来源名称；旧记录未标明时为空。 */
   source: string;
   /** SourceKey 目录原始键，用于跟随同一来源条目同步。 */
@@ -358,9 +376,9 @@ export interface Model {
   family: string;
   /** Kind chat、image、video 或 vector 类型。 */
   kind: string;
-  /** Context 来源声明的上下文 Token 上限；零表示未知。 */
+  /** Context 来源或用户声明的上下文 Token 上限；零表示未知。 */
   context: number;
-  /** Capabilities 来源声明的输入类型、思考与工具能力。 */
+  /** Capabilities 来源或用户声明的输入类型、思考与工具能力。 */
   capabilities: string[];
   /** ProviderID 价格来源供应商的稳定标识，不是用户中转站配置。 */
   providerId: string;
@@ -1372,6 +1390,10 @@ export const VelaService = {
    */
   importConfiguration(content: string, password: string, mode: string): Promise<ConfigurationPreview> {
     return call("VelaService.ImportConfiguration", content, password, mode);
+  },
+  /** LinkModel 校验界面所见的匹配快照，按选择忽略、保留本地价格关联或采用目录价格关联。 */
+  linkModel(id: string, revision: number, entry: CatalogEntry, action: string): Promise<Model> {
+    return call("VelaService.LinkModel", id, revision, entry, action);
   },
   /** ListModels 读取本地模型完整配置。 */
   listModels(): Promise<Model[]> {
