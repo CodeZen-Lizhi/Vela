@@ -131,3 +131,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可检查、6 项发布脚本测试、`go test ./... -count=1` 883 项、Svelte 0 错误/0 警告及安装器测试均通过。正式构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。11 项资产先传至草稿，逐项比对 GitHub 返回的大小与 SHA256，通过后公开为测试版。
 
 公开后不带认证下载更新 JSON、tarball、DMG 和 SHA256SUMS，均与本地摘要一致；下载后的更新包重新使用源码公钥验签通过。候选目录为 `build/release/0.1.0-beta.19/darwin-arm64/`，远端校验记录为 `.cache/release-beta19/release.json`。未替换或重启日常 Vela，未执行原生自动更新安装；未配置云端构建或 Apple 公证。需求同步：无需更新，本轮沿用既有应用内更新发布契约。
+
+## v0.1.0-beta.20 发布（2026-12-14）
+
+按用户“线上打包”的要求，沿用本机 macOS arm64 签名构建与 GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.20 。发布时间为北京时间 2026-12-14 18:24:52，draft=false、prerelease=true。标签源码为 `64681963f8d40d7975a0898254b43c8667d6787f`，包含模型页统一添加入口、在线目录一键添加、手动模型资料建议与价格完整性校验，以及手动模型关联在线目录。从干净标签源码构建，未使用 allow-dirty。
+
+版本同步、许可检查、6 项发布脚本测试、`go test ./... -count=1` 885 项、Svelte 0 错误/0 警告及安装器测试均通过。正式构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。11 项资产先传至草稿，下载后逐项通过同批 SHA256SUMS，随后公开为测试版。
+
+公开后不带认证下载更新 JSON、tarball、DMG 和 SHA256SUMS，均与本地摘要一致；下载后的更新包重新使用源码公钥验签通过。候选目录为 `build/release/0.1.0-beta.20/darwin-arm64/`，公开下载校验记录为 `.cache/release-beta20-public-20261214182503/`。匿名 GitHub API 复查受出口限流返回 403，但 Release 页面资产直链可正常下载并通过完整校验。未替换或重启日常 Vela，未执行原生自动更新安装；未配置云端构建或 Apple 公证。需求同步：模型管理需求已在实施轮更新，本轮沿用既有应用内更新发布契约。
