@@ -11,9 +11,10 @@ import (
 // desktopBackend 持有 MyGo 检查结果，前端不能自行指定 URL、版本或跳过签名。
 type desktopBackend struct{ release *mygo.Update }
 
-// NewDesktop 接入 MyGo 更新器；测试版跟随后续测试版和正式版，正式版只检查正式发布。
+// NewDesktop 接入 MyGo 更新器并通过公开 Releases 动态发现版本；测试版跟随后续测试版和正式版，正式版只检查正式发布。
 func NewDesktop(version string) *Manager {
 	mygo.Updater.SetPrereleases(strings.Contains(version, "-"))
+	mygo.Updater.SetSource(newGitHubReleaseSource())
 	return New(version, &desktopBackend{})
 }
 
