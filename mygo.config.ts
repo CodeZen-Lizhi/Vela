@@ -32,6 +32,8 @@ export default defineConfig({
   windows: {
     // 可选的 Authenticode 签名命令由构建环境提供，%1 为待签名文件。
     signCommand: process.env.VELA_WINDOWS_SIGN_COMMAND,
+    // WebView2 缺失时由安装器自动补装，避免应用在干净 Windows 上静默退出。
+    installerInclude: "scripts/windows-installer.nsh",
   },
   macos: {
     minimumSystemVersion: "14.0",

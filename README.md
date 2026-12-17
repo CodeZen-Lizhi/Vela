@@ -10,7 +10,7 @@
 
 ## 双平台构建
 
-同一份源码可运行 `npm run build:mac` 生成 Apple Silicon DMG，或运行 `npm run build:win` 生成 Windows x64 安装器。在 macOS 上安装 NSIS（`brew install makensis`）后，可运行 `npm run build:all`，产物分别位于 `build/darwin-arm64` 和 `build/windows-amd64`。Windows 使用 WebView2，桌面交互需在 Windows 环境验证。GitHub Actions 在各自的系统执行 Go 测试并上传安装器供验收。
+同一份源码可运行 `npm run build:mac` 生成 Apple Silicon DMG，或运行 `npm run build:win` 生成 Windows x64 安装器。在 macOS 上安装 NSIS（`brew install makensis`）后，可运行 `npm run build:all`，产物分别位于 `build/darwin-arm64` 和 `build/windows-amd64`。Windows 使用 WebView2，安装器会在运行时缺失时联网安装微软官方 Evergreen Runtime，无法下载或安装时中止并提示官方安装地址；桌面交互需在 Windows 环境验证。GitHub Actions 在各自的系统执行 Go 测试并上传安装器供验收。
 
 发布候选使用 `npm run release:prepare -- --platform <目标> --notes <发布说明>`。两个平台从同一源码提交和版本准备候选，各自校验更新签名并输出校验和。Windows 可通过 `VELA_WINDOWS_SIGN_COMMAND` 配置 Authenticode 签名，命令中的 `%1` 由 MyGo 替换为待签名文件。更新签名使用项目已有的 `VELA_UPDATE_PRIVATE_KEY_FILE` 配置。
 
