@@ -172,3 +172,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1`、Svelte 0 错误/0 警告均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件并通过 SHA256SUMS 校验，下载后的两个平台更新包重新使用源码公钥验签通过。
 
 候选目录：`build/release/0.1.0-beta.24/darwin-arm64/`、`build/release/0.1.0-beta.24/windows-amd64/`；公开下载校验记录：`.cache/release-beta24-public-20261217215730/`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
+
+## v0.1.0-beta.25 发布（2026-12-17）
+
+按用户要求发布供应用内更新，沿用本机签名构建与 GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.25 。发布时间为北京时间 2026-12-17 23:06:41，draft=false、prerelease=true。标签源码为 `139f0218cf9cec5aebabdfcb642321c0a9e2c794`，包含脱敏记录页重构：列表支持按敏感信息分类和处理结果组合筛选，详情可按识别类型与具体命中项定位消息，返回列表时保留筛选、页码与滚动位置；原值继续默认遮蔽并仅在当前详情中逐项显示。从干净标签源码构建，未使用 allow-dirty。
+
+版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1` 931 项、Svelte 0 错误/0 警告及安装器隔离测试均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过。
+
+候选目录：`.cache/release-beta25/source-20261217/build/release/0.1.0-beta.25/darwin-arm64/`、`.cache/release-beta25/source-20261217/build/release/0.1.0-beta.25/windows-amd64/`；公开下载校验记录：`.cache/release-beta25-public-20261217230647/`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
