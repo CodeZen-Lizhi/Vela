@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,11 +19,11 @@ func TestDataDirectoryLock(t *testing.T) {
 	}
 	t.Cleanup(func() { lock.Close() })
 	alias := filepath.Join(t.TempDir(), "same-data")
-	if err := os.Symlink(dir, alias); err != nil {
+	checkDataLockProcess(t, dir, "blocked")
+	if err := os.Symlink(dir, alias); err == nil {
+		checkDataLockProcess(t, alias, "blocked")
+	} else if runtime.GOOS != "windows" {
 		t.Fatal(err)
-	}
-	for _, path := range []string{dir, alias} {
-		checkDataLockProcess(t, path, "blocked")
 	}
 	// 不同隔离数据目录仍可并行运行。
 	checkDataLockProcess(t, t.TempDir(), "acquired")
@@ -111,7 +112,7 @@ func TestDesktopLogRotation(t *testing.T) {
 		t.Fatal("本次与上次诊断日志未正确隔离")
 	}
 	info, err := os.Stat(filepath.Join(dir, "vela.log"))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("诊断日志权限不正确: %v", err)
 	}
 }

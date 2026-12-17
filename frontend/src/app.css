@@ -305,7 +305,7 @@ input:not([data-slot]):focus-visible {
   height: var(--mygo-titlebar-height, 28px);
   display: flex;
   align-items: center;
-  padding-inline: 28px;
+  padding-inline: 28px calc(28px + var(--mygo-titlebar-inset-right, 0px));
   user-select: none;
 }
 .app-titlebar button,
@@ -803,5 +803,5 @@ table [data-align="number"] :is(.price-amount, .price-traits) { justify-content:
 .list-footer { flex-shrink: 0; }
 @media (max-width: 900px) {
   .app-main { padding-inline: 12px; }
-  .app-titlebar { padding-inline: 20px; }
+  .app-titlebar { padding-inline: 20px calc(20px + var(--mygo-titlebar-inset-right, 0px)); }
 }

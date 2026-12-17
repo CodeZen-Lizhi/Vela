@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ func transferPackageForTest(t *testing.T, service *VelaService) string {
 		t.Fatal("导出文件不能实际读取", err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 || !json.Valid([]byte(file.Content)) {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) || !json.Valid([]byte(file.Content)) {
 		t.Fatal("导出文件格式或权限错误", err)
 	}
 	return file.Content

@@ -7,8 +7,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"syscall"
 
+	"github.com/CodeZen-Lizhi/vela/internal/privatefs"
 	"github.com/egoist/mygo"
 )
 
@@ -22,9 +22,9 @@ func lockDataDirectory(dataDir string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开数据目录锁: %w", err)
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if busy, err := tryDataLock(file); err != nil {
 		file.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+		if busy {
 			return nil, fmt.Errorf("此数据目录已由另一个 Vela 进程使用，请等待其退出后再打开：%s", dataDir)
 		}
 		return nil, fmt.Errorf("锁定应用数据目录: %w", err)
@@ -41,6 +41,10 @@ func openDesktopLog(dataDir string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("创建诊断日志: %w", err)
+	}
+	if err := privatefs.Protect(path, 0600); err != nil {
+		file.Close()
+		return nil, fmt.Errorf("限制诊断日志权限: %w", err)
 	}
 	log.SetOutput(io.MultiWriter(os.Stderr, file))
 	return file, nil

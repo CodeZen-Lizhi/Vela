@@ -8,6 +8,12 @@
 
 首个公开测试版为 **0.1.0-beta.1**，目标为 **macOS 14+、Apple Silicon（arm64）**。本地候选包已生成，验收覆盖和剩余边界见[交付记录](docs/public-beta-delivery.md)。测试版不代表稳定版或全部性能目标已通过。
 
+## 双平台构建
+
+同一份源码可运行 `npm run build:mac` 生成 Apple Silicon DMG，或运行 `npm run build:win` 生成 Windows x64 安装器。在 macOS 上安装 NSIS（`brew install makensis`）后，可运行 `npm run build:all`，产物分别位于 `build/darwin-arm64` 和 `build/windows-amd64`。Windows 使用 WebView2，桌面交互需在 Windows 环境验证。GitHub Actions 在各自的系统执行 Go 测试并上传安装器供验收。
+
+发布候选使用 `npm run release:prepare -- --platform <目标> --notes <发布说明>`。两个平台从同一源码提交和版本准备候选，各自校验更新签名并输出校验和。Windows 可通过 `VELA_WINDOWS_SIGN_COMMAND` 配置 Authenticode 签名，命令中的 `%1` 由 MyGo 替换为待签名文件。更新签名使用项目已有的 `VELA_UPDATE_PRIVATE_KEY_FILE` 配置。
+
 ## 下载与安装
 
 [源码与开发入口](https://github.com/CodeZen-Lizhi/Vela) · [Releases 下载页](https://github.com/CodeZen-Lizhi/Vela/releases) · [0.1.0-beta.1 说明](docs/releases/0.1.0-beta.1.md)

@@ -51,6 +51,8 @@
   const desktop = isMyGo();
   /** 已保存的设置；null 表示尚未读到。loadError 是读取失败的原因。 */
   let snapshot = $state<SettingsSnapshot | null>(desktop ? null : preview);
+  /** 运行平台用于显示实际可用的后台入口。 */
+  let windows = $state(false);
   let loadError = $state("");
 
   /** 读取失败时不显示默认值冒充已保存设置，提供重试。 */
@@ -58,7 +60,9 @@
     if (!desktop) return;
     loadError = "";
     try {
-      snapshot = await VelaService.settings();
+      const [settings, runtime] = await Promise.all([VelaService.settings(), VelaService.runtimeInfo()]);
+      windows = runtime.platform === "windows";
+      snapshot = settings;
     } catch (error) {
       loadError = errorMessage(error);
     }
@@ -86,6 +90,7 @@
       bind:saved={snapshot.general}
       bind:openAtLogin={snapshot.openAtLogin}
       {desktop}
+      {windows}
       {section}
     />
     <div hidden={section !== "general"}>

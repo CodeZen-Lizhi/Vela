@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CodeZen-Lizhi/vela/internal/privatefs"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -42,13 +43,13 @@ func (a *detailArchive) write(id string, ended int64, payloads map[int]Payload) 
 	if err := os.MkdirAll(a.root, 0700); err != nil {
 		return err
 	}
-	if err := os.Chmod(a.root, 0700); err != nil {
+	if err := privatefs.Protect(a.root, 0700); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	if err := os.Chmod(filepath.Dir(path), 0700); err != nil {
+	if err := privatefs.Protect(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".pending-*")
@@ -66,14 +67,7 @@ func (a *detailArchive) write(id string, ended int64, payloads map[int]Payload) 
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	if err = os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return privatefs.Publish(file.Name(), path)
 }
 
 // read 读取一笔请求的所有已归档往返。

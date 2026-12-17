@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,7 @@ func TestDetailArchiveLifecycle(t *testing.T) {
 	if err != nil || migrated.Client == nil || migrated.Client.BodyState != "available" || migrated.Client.RequestBody != old.Client.RequestBody {
 		t.Fatalf("旧正文迁移不一致: %v", err)
 	}
-	if info, err := os.Stat(root); err != nil || info.Mode().Perm() != 0700 {
+	if info, err := os.Stat(root); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
 		t.Fatalf("正文目录权限: %v %v", info, err)
 	}
 	var stored string

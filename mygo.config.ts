@@ -29,6 +29,10 @@ export default defineConfig({
     privateKey: existsSync(signingKey) ? signingKey : undefined,
     deltas: 0,
   },
+  windows: {
+    // 可选的 Authenticode 签名命令由构建环境提供，%1 为待签名文件。
+    signCommand: process.env.VELA_WINDOWS_SIGN_COMMAND,
+  },
   macos: {
     minimumSystemVersion: "14.0",
   },

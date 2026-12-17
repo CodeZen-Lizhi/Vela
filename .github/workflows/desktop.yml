@@ -1,0 +1,46 @@
+name: Desktop
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: darwin-arm64
+            build: build:mac
+            installer: 'build/darwin-arm64/*.dmg'
+          - runner: windows-2025
+            platform: windows-amd64
+            build: build:win
+            installer: 'build/windows-amd64/*-setup-*.exe'
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: go test ./...
+      - run: npm run ${{ matrix.build }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vela-${{ matrix.platform }}
+          path: ${{ matrix.installer }}
+          if-no-files-found: error

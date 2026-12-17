@@ -7,9 +7,9 @@ import (
 	"log"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+
+	"github.com/CodeZen-Lizhi/vela/internal/privatefs"
 )
 
 // backupBeforeBodyMigration 在持有数据目录锁时保全旧库和凭据，供升级失败时恢复。
@@ -49,16 +49,11 @@ func backupBeforeBodyMigration(dataDir string) error {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	args := []string{"-Rp"}
-	if runtime.GOOS == "darwin" {
-		args = append(args, "-c")
-	}
 	copyPath := filepath.Join(staging, "data")
-	output, err := exec.Command("cp", append(args, dataDir, copyPath)...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("复制数据目录到备份失败: %w: %s", err, output)
+	if err := copyMigrationData(dataDir, copyPath); err != nil {
+		return fmt.Errorf("复制数据目录到备份失败: %w", err)
 	}
-	if err := os.Chmod(copyPath, 0700); err != nil {
+	if err := privatefs.Protect(copyPath, 0700); err != nil {
 		return err
 	}
 	if err := os.Rename(copyPath, backup); err != nil {
@@ -70,7 +65,11 @@ func backupBeforeBodyMigration(dataDir string) error {
 
 // needsBodyMigrationBackup 在应用写入数据库前检查旧正文和迁移标记。
 func needsBodyMigrationBackup(path string) (bool, error) {
-	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	uriPath := filepath.ToSlash(path)
+	if filepath.VolumeName(path) != "" && uriPath[0] != '/' {
+		uriPath = "/" + uriPath
+	}
+	dsn := url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return false, err

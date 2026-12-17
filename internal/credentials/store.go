@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/CodeZen-Lizhi/vela/internal/privatefs"
 )
 
 // ErrNotFound 表示尚未保存该凭据；读取失败或密文损坏不归入此错误。
@@ -33,7 +35,7 @@ func New(dataDir string, legacy LegacyRead) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, errors.New("无法创建本地凭据目录")
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := privatefs.Protect(dir, 0700); err != nil {
 		return nil, errors.New("无法限制本地凭据目录权限")
 	}
 	return &Store{dir: dir, legacy: legacy}, nil
@@ -82,7 +84,7 @@ func readPrivate(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("凭据存储必须是普通文件")
 	}
-	if err := os.Chmod(path, 0600); err != nil {
+	if err := privatefs.Protect(path, 0600); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(path)

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"log"
@@ -25,11 +24,6 @@ import (
 	"github.com/CodeZen-Lizhi/vela/internal/verification"
 	"github.com/egoist/mygo"
 )
-
-// trayIconPNG 是菜单栏使用的黑色透明模板图标，由 macOS 自动适配明暗外观。
-//
-//go:embed assets/tray.png
-var trayIconPNG []byte
 
 // windowVisible 通知当前页面从隐藏或最小化恢复，普通聚焦不触发。
 var windowVisible = mygo.NewEvent[bool]("window:visible")

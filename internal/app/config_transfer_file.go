@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/CodeZen-Lizhi/vela/internal/privatefs"
 	"github.com/egoist/mygo"
 )
 
@@ -78,7 +79,10 @@ func writeConfigurationFile(path, content string) error {
 		return errors.New("无法创建导出文件，请检查保存目录权限")
 	}
 	defer os.Remove(file.Name()) // 原子替换成功后临时路径已不存在。
-	_, writeErr := file.WriteString(content)
+	writeErr := privatefs.Protect(file.Name(), 0600)
+	if writeErr == nil {
+		_, writeErr = file.WriteString(content)
+	}
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}

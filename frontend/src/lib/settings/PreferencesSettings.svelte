@@ -14,6 +14,7 @@
     saved = $bindable(),
     openAtLogin = $bindable(),
     desktop,
+    windows,
     section,
   }: {
     /** 当前分类，仅控制面板可见性。 */
@@ -24,6 +25,8 @@
     openAtLogin: boolean;
     /** 是否运行在 Vela 桌面窗口内；浏览器预览不可修改。 */
     desktop: boolean;
+    /** Windows 后台入口固定为系统托盘。 */
+    windows: boolean;
   } = $props();
 
   /** busy 表示有一次保存正在进行，期间忽略新的修改；error 是最近一次失败的原因。 */
@@ -133,6 +136,9 @@
   {#if saved.closeAction === "background"}
     <div class="setting-row">
       <span id="entry-label">后台运行时显示</span>
+      {#if windows}
+        <span class="text-xs text-muted-foreground">系统托盘</span>
+      {:else}
       <Select.Root
         type="single"
         bind:value={() => saved.backgroundEntry, (value) => void update({ backgroundEntry: value })}
@@ -149,6 +155,7 @@
           ></Select.Content
         >
       </Select.Root>
+      {/if}
     </div>
   {/if}
 </section>

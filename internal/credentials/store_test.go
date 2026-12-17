@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -58,12 +59,12 @@ func TestMigrationAndReopen(t *testing.T) {
 			t.Fatal("文件含明文凭据")
 		}
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != 0600 {
+		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 			t.Fatal("凭据文件权限不正确")
 		}
 	}
 	info, err := os.Stat(filepath.Join(dir, "credentials"))
-	if err != nil || info.Mode().Perm() != 0700 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
 		t.Fatal("凭据目录权限不正确")
 	}
 }
@@ -193,6 +194,9 @@ func TestFailedSaveKeepsOldFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(old, path); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("系统未授予创建符号链接的权限: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := s.Set("key", []byte("new-secret")); err == nil {

@@ -47,7 +47,7 @@ func createMainWindow() *mygo.Window {
 	workArea := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint()).WorkArea
 	initial := initialWindowBounds(workArea)
 	width, height := initial.Width, initial.Height
-	window := mygo.NewWindow(mygo.WindowOptions{
+	options := mygo.WindowOptions{
 		Title:           "Vela",
 		X:               initial.X,
 		Y:               initial.Y,
@@ -57,11 +57,11 @@ func createMainWindow() *mygo.Window {
 		MinHeight:       min(600, height),
 		BackgroundColor: "light-dark(#f4f6f9, #10151c)",
 		TitleBarStyle:   mygo.TitleBarHidden,
-		// 系统按钮组向左上收紧，侧栏通过宿主提供的按钮占位保留右侧间距。
-		TrafficLightPosition: &mygo.Point{X: 8, Y: 8},
-		StateKey:             "main",
-		URL:                  "/",
-	})
+		StateKey:        "main",
+		URL:             "/",
+	}
+	configureWindow(&options)
+	window := mygo.NewWindow(options)
 	// MyGo只要求旧窗口有一小部分可见；这里让恢复的普通窗口完整留在工作区内。
 	if !window.IsMaximized() && !window.IsFullScreen() {
 		bounds := window.Bounds()
@@ -75,15 +75,18 @@ func createMainWindow() *mygo.Window {
 			return
 		}
 		event.PreventDefault()
+		if !canHideToBackground() {
+			return
+		}
 		window.Hide()
 		lastWindowClosed()
 	})
 	return window
 }
 
-// openMainWindow 恢复 Dock 图标并把主窗口带回前台；窗口已关闭时重新创建。
+// openMainWindow 恢复系统入口并把主窗口带回前台；窗口已关闭时重新创建。
 func openMainWindow() {
-	mygo.App.Dock.Show()
+	showApplicationEntry()
 	if mainWindow == nil || mainWindow.IsDestroyed() {
 		mainWindow = createMainWindow()
 	}
@@ -102,15 +105,12 @@ func lastWindowClosed() {
 		mygo.App.Quit()
 		return
 	}
-	// 菜单栏图标不可用时保留 Dock 图标，始终留有重新打开的入口。
-	if general.BackgroundEntry == "menu" && appTray != nil {
-		mygo.App.Dock.Hide()
-	}
+	hideApplicationEntry()
 }
 
-// syncTray 按设置创建或移除菜单栏图标；左键打开主窗口，右键显示操作菜单。
+// syncTray 按设置创建或移除后台入口图标；左键打开主窗口，右键显示操作菜单。
 func syncTray() {
-	want := general.CloseAction == "background" && general.BackgroundEntry != "dock"
+	want := general.CloseAction == "background" && wantsTray()
 	if want == (appTray != nil) {
 		return
 	}
@@ -119,19 +119,14 @@ func syncTray() {
 		appTray = nil
 		return
 	}
-	tray, err := mygo.NewTray(mygo.TrayOptions{
-		ID:             "vela.status",
-		Icon:           trayIconPNG,
-		IconIsTemplate: true,
-		ToolTip:        "Vela AI Gateway",
-	})
+	tray, err := mygo.NewTray(trayOptions())
 	if err != nil {
-		log.Printf("创建菜单栏图标失败: %v", err)
+		log.Printf("创建后台入口图标失败: %v", err)
 		return
 	}
 	tray.OnClick(openMainWindow)
 	tray.OnRightClick(func() {
-		// macOS 常驻菜单会截获点击；仅在右键弹出期间挂载，关闭后恢复左键事件。
+		// 每次右键重建菜单，关闭后恢复左键直接打开窗口。
 		tray.SetMenu(gatewayMenu())
 		defer tray.SetMenu(nil)
 		tray.PopUpMenu()
