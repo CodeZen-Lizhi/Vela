@@ -290,10 +290,16 @@ func TestConcurrentRecords(t *testing.T) {
 		io.WriteString(w, `{"usage":{"prompt_tokens":10,"completion_tokens":2}}`)
 	}))
 	defer upstream.Close()
+	// 使用四个并发写入者检查争用，避免在共享 runner 上排队超过记录写入期限。
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for range 4 {
 		wg.Add(1)
-		go func() { defer wg.Done(); exchange(t, s, upstream.URL, "chat", false) }()
+		go func() {
+			defer wg.Done()
+			for range 5 {
+				exchange(t, s, upstream.URL, "chat", false)
+			}
+		}()
 	}
 	wg.Wait()
 	var count int

@@ -57,6 +57,11 @@ func TestContinuationCapacity(t *testing.T) {
 	for i := 0; i < 1024; i++ {
 		store.remember(req, candidate, "resp-"+strconv.Itoa(i))
 	}
+	// 明确指定最旧绑定，避免依赖平台时钟能区分紧邻的写入。
+	oldestKey := sha256.Sum256([]byte(req.Principal + "\x00resp-0"))
+	oldest := store.entries[oldestKey]
+	oldest.expires = oldest.expires.Add(-time.Second)
+	store.entries[oldestKey] = oldest
 	store.remember(req, candidate, "resp-1023")
 	if len(store.entries) != 1024 {
 		t.Fatal("更新已有绑定不应淘汰其他记录")

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/CodeZen-Lizhi/vela/internal/providers"
@@ -32,7 +34,17 @@ func TestAuditUpstreamFailureReason(t *testing.T) {
 				if err := listener.Close(); err != nil {
 					t.Fatal(err)
 				}
-				want = "connection refused"
+				// 提取操作系统的错误文本，避免假定 Windows 和 macOS 使用同一措辞。
+				conn, err := net.Dial("tcp", listener.Addr().String())
+				if err == nil {
+					conn.Close()
+					t.Fatal("测试端口应拒绝连接")
+				}
+				var errno syscall.Errno
+				if !errors.As(err, &errno) {
+					t.Fatalf("未获取系统连接错误: %v", err)
+				}
+				want = errno.Error()
 			} else {
 				f.handle = func(w http.ResponseWriter, r *http.Request, _ map[string]any) { <-r.Context().Done() }
 			}

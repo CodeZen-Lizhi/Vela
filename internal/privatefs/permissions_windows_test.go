@@ -3,8 +3,8 @@ package privatefs
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -35,9 +35,18 @@ func TestProtect(t *testing.T) {
 		if dacl.AceCount != 2 {
 			t.Fatalf("访问控制项数目异常 (%s): %s", name, descriptor.String())
 		}
-		sddl := descriptor.String()
-		if !strings.Contains(sddl, ";;;"+user.User.Sid.String()+")") || !strings.Contains(sddl, ";;;SY)") {
-			t.Fatalf("未找到当前用户和系统账户的访问权限 (%s): %s", name, sddl)
+		var hasUser, hasSystem bool
+		for index := uint32(0); index < uint32(dacl.AceCount); index++ {
+			var ace *windows.ACCESS_ALLOWED_ACE
+			if err := windows.GetAce(dacl, index, &ace); err != nil {
+				t.Fatal(err)
+			}
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			hasUser = hasUser || sid.Equals(user.User.Sid)
+			hasSystem = hasSystem || sid.IsWellKnown(windows.WinLocalSystemSid)
+		}
+		if !hasUser || !hasSystem {
+			t.Fatalf("未找到当前用户和系统账户的访问权限 (%s): %s", name, descriptor.String())
 		}
 	}
 }

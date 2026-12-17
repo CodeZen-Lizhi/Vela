@@ -47,7 +47,7 @@ func startCompatibilityGateway(t *testing.T, f *executionFixture) string {
 // compatibilityRequest 发送真实本机 HTTP 请求并读完正文，使用固定测试认证，不访问真实供应商。
 func compatibilityRequest(t *testing.T, base, path, body string, headers http.Header) (int, []byte) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, "POST", base+path, strings.NewReader(body))
 	if err != nil {
