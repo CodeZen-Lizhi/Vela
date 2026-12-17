@@ -109,9 +109,14 @@ func (s *VelaService) RevealPrivacyComparison(ctx context.Context, id string, in
 
 // PrivacyStats 统计本机日期区间内命中规则的逻辑请求。
 func (s *VelaService) PrivacyStats(ctx context.Context, from, to int64, page int) (records.PrivacyPage, error) {
+	return s.FilteredPrivacyStats(ctx, from, to, page, "", "")
+}
+
+// FilteredPrivacyStats 返回同一日期、信息类别及处理结果范围内的统计与当前页记录。
+func (s *VelaService) FilteredPrivacyStats(ctx context.Context, from, to int64, page int, category, result string) (records.PrivacyPage, error) {
 	store, err := s.recordStore()
 	if err != nil {
 		return records.PrivacyPage{}, err
 	}
-	return store.PrivacyStats(ctx, from, to, page)
+	return store.FilteredPrivacyStats(ctx, from, to, page, category, result)
 }

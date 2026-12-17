@@ -1,291 +1,261 @@
 <script lang="ts">
-  import {
-    Eye,
-    EyeOff,
-    Info,
-    LoaderCircle,
-    RefreshCw,
-    ShieldAlert,
-    ShieldCheck,
-  } from "@lucide/svelte";
+  import { tick, onMount } from "svelte";
+  import { ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, ArrowUp, ArrowDown } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button";
-  import {
-    VelaService,
-    type ComparisonPart,
-    type PrivacyTrace,
-    type RecordsRecord,
-  } from "$lib/generated/mygo";
+  import { VelaService, type PrivacyTrace, type RecordsRecord } from "$lib/generated/mygo";
   import { privacyLabel } from "$lib/settings/privacy";
   import { errorMessage } from "$lib/settings/sections";
-  import { number } from "./display";
+  import { number, date, recordTarget } from "./display";
+  import { navigation, categories, category, type Location } from "./privacyNavigation";
 
-  /** 单条脱敏记录的展开详情；关闭行后组件卸载，已显示的原值随之清除。 */
-  let { record }: { record: RecordsRecord } = $props();
-
-  let trace = $state<PrivacyTrace | null>(null);
-  let loading = $state(true);
+  /** 返回列表时卸载详情，原值不进入列表缓存。 */
+  let { record, onBack }: { record: RecordsRecord; onBack: () => void } = $props();
+  const blocked = $derived(record.privacy?.blocked);
+  const types = $derived(Object.entries(record.privacy?.kinds ?? {}).sort((a,b) => b[1]-a[1]));
+  let trace = $state.raw<PrivacyTrace>();
   let error = $state("");
-  let retry = $state(0);
-  let revealing = $state<Record<number, boolean>>({});
-  let revealed = $state<Record<number, string[]>>({});
-  let revealNotes = $state<Record<number, string>>({});
-  let generation = 0;
+  let diff = $state(false);
+  let current = $state.raw<Location>();
+  let expanded = $state("");
+  let open = $state(-1);
+  let original = $state("");
+  let note = $state("");
+  let busy = $state(false);
+  let version = 0;
+  const nav = $derived(navigation(trace?.comparisons ?? []));
+  const positions = $derived(current ? nav.kinds.get(current.kind)?.get(current.key) ?? [] : []);
+  const offset = $derived(current ? positions.indexOf(current) : -1);
 
-  const blocked = $derived(Boolean(record.privacy?.blocked));
-  const hits = $derived(record.privacy?.hits ?? 0);
-  const kinds = $derived(
-    Object.entries(record.privacy?.kinds ?? {}).sort((a, b) => b[1] - a[1]),
-  );
+  /** 位置变化或退出后丢弃在途原值响应。 */
+  function hide() {
+    version++;
+    original = note = "";
+    busy = false;
+  }
 
-  /** 按记录身份读取消息对照，切换或重试后忽略上一代响应。 */
-  $effect(() => {
-    const recordID = record.id;
-    retry;
-    const version = ++generation;
-    trace = null;
-    loading = true;
+  /** 只滚动消息区，不改变整个工作区的位置。 */
+  async function locate(hit: Location | undefined) {
+    hide();
+    current = hit;
+    open = hit?.index ?? -1;
+    expanded = hit?.kind ?? "";
+    await tick();
+    document.getElementById("privacy-focus")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** 只请求当前记录，读取失败时允许重试。 */
+  async function load() {
     error = "";
-    revealing = {};
-    revealed = {};
-    revealNotes = {};
-    void VelaService.privacyTrace(recordID)
-      .then((next) => {
-        if (version !== generation) return;
-        trace = next;
-        loading = false;
-      })
-      .catch((cause) => {
-        if (version !== generation) return;
-        error = errorMessage(cause);
-        loading = false;
-      });
-    return () => {
-      generation++;
-    };
+    try {
+      const request = ++version;
+      const result = await VelaService.privacyTrace(record.id);
+      if (request !== version) return;
+      trace = result;
+      void locate(nav.preferred);
+    } catch (cause) {
+      error = errorMessage(cause);
+    }
+  }
+
+  onMount(() => {
+    void load();
+    return hide;
   });
 
-  /** 同一替换在正文中的序号，用于对齐后端返回的原值数组。 */
-  function replacementOrdinal(parts: ComparisonPart[], target: number): number {
-    let ordinal = 0;
-    for (let index = 0; index < target; index++) {
-      if (parts[index]?.kind) ordinal++;
-    }
-    return ordinal;
-  }
-
-  /** 内存映射已清理的位置继续显示星号，不把空串误当成原值。 */
-  function revealedValue(values: string[] | undefined, ordinal: number): string {
-    return values?.[ordinal] || "***";
-  }
-
-  /** 用户主动显示或重新隐藏一条对照；原值只保存在本组件当前状态。 */
-  async function toggleReveal(index: number): Promise<void> {
-    if (revealing[index]) return;
-    if (revealed[index]) {
-      const next = { ...revealed };
-      delete next[index];
-      revealed = next;
-      const notes = { ...revealNotes };
-      delete notes[index];
-      revealNotes = notes;
-      return;
-    }
-    const version = generation;
-    revealing = { ...revealing, [index]: true };
-    revealNotes = { ...revealNotes, [index]: "" };
+  /** 接口按消息返回，组件仅保留用户选中的一处。 */
+  async function reveal(hit: Location) {
+    if (original) return hide();
+    const request = ++version;
+    busy = true;
+    note = "";
     try {
-      const result = await VelaService.revealPrivacyComparison(record.id, index);
-      if (version !== generation) return;
-      if (result.available === 0) {
-        const next = { ...revealed };
-        delete next[index];
-        revealed = next;
-        revealNotes = {
-          ...revealNotes,
-          [index]: "原值已随本机会话清理，无法查看。",
-        };
-        return;
-      }
-      revealed = { ...revealed, [index]: result.values };
-      if (result.missing > 0) {
-        revealNotes = {
-          ...revealNotes,
-          [index]: "部分原值已随本机会话清理，仍以 *** 遮蔽。",
-        };
-      }
+      const result = await VelaService.revealPrivacyComparison(record.id, hit.index);
+      if (request !== version) return;
+      original = result.values[hit.ordinal] ?? "";
+      if (!original) note = "本机会话已清理此原值，无法查看。";
     } catch (cause) {
-      if (version === generation) {
-        revealNotes = { ...revealNotes, [index]: errorMessage(cause) };
-      }
+      if (request === version) note = errorMessage(cause);
     } finally {
-      if (version === generation) {
-        const next = { ...revealing };
-        delete next[index];
-        revealing = next;
-      }
+      if (request === version) busy = false;
     }
   }
 </script>
 
-<section
-  class="privacy-detail-panel"
-  class:privacy-detail-blocked={blocked}
-  aria-label="脱敏详情"
->
-  <header class="privacy-detail-head">
-    <span class="privacy-detail-icon" aria-hidden="true">
-      {#if blocked}<ShieldAlert />{:else}<ShieldCheck />{/if}
-    </span>
-    <div>
-      <h3 class="privacy-detail-title">
-        {blocked
-          ? `识别到 ${number(hits)} 处敏感信息，请求已拦截`
-          : `本次替换了 ${number(hits)} 处敏感信息`}
-      </h3>
-      <p class="privacy-detail-subtitle">
-        {blocked
-          ? "原始内容没有发给模型。"
-          : "默认以 *** 遮蔽敏感值，实际发送时只包含对应代号。"}
-        原值仅在本机会话仍保留时可临时查看。
-      </p>
-    </div>
-  </header>
+<header class="top">
+  <Button variant="ghost" size="sm" onclick={onBack}><ChevronLeft />脱敏记录</Button>
+  <h1>{record.modelName || record.model || record.modelId || "未知模型"}</h1>
+  {#if !blocked}<span>{recordTarget(record).providerName}</span>{/if}
+  <span>{date(record.startedAt,"day")} {date(record.startedAt)}</span>
+  <strong class:blocked>{blocked ? "已拦截，未发送" : "已脱敏"}</strong>
+</header>
 
-  <section class="privacy-message-section" aria-label="消息对照">
-    <div class="privacy-section-heading">
-      <h4>消息对照</h4>
-      {#if trace?.state === "available" && trace.comparisons.length}
-        <span>{trace.comparisons.length} 条替换片段</span>
-      {/if}
-    </div>
-
-    {#if loading}
-      <p class="privacy-detail-status" role="status">
-        <LoaderCircle class="privacy-spin" aria-hidden="true" />
-        正在读取消息对照…
-      </p>
-    {:else if error}
-      <div class="privacy-detail-error" role="alert">
-        <span>{error}</span>
-        <Button variant="outline" size="sm" onclick={() => retry++}>
-          <RefreshCw aria-hidden="true" />重试
-        </Button>
-      </div>
-    {:else if trace?.state === "available" && trace.comparisons.length}
-      {#if trace.truncated}
-        <p class="privacy-truncated-note">内容较长，仅保留部分消息对照。</p>
-      {/if}
-      <ol class="privacy-comparisons">
-        {#each trace.comparisons as item, index}
-          {@const values = revealed[index]}
-          {@const isRevealed = Boolean(values)}
-          {@const isRevealing = Boolean(revealing[index])}
-          <li class="privacy-comparison">
-            <header class="privacy-comparison-head">
-              <div class="privacy-comparison-identity">
-                <strong>{item.label}</strong>
-                <span>{item.field}</span>
-              </div>
-              <Button
-                variant="text"
-                size="inline"
-                aria-label={isRevealed
-                  ? `重新隐藏 ${item.label} 的原值`
-                  : `显示 ${item.label} 的原值`}
-                aria-expanded={isRevealed}
-                aria-controls={`privacy-message-${record.id}-${index}`}
-                disabled={isRevealing}
-                onclick={() => toggleReveal(index)}
-              >
-                {#if isRevealing}
-                  <LoaderCircle class="privacy-spin" aria-hidden="true" />读取中
-                {:else if isRevealed}
-                  <EyeOff aria-hidden="true" />重新隐藏
-                {:else}
-                  <Eye aria-hidden="true" />显示原值
-                {/if}
+{#if error}
+  <p role="alert">{error} <Button variant="outline" size="sm" onclick={load}>重试</Button></p>
+{:else if !trace}
+  <p role="status">正在读取消息对照…</p>
+{:else}
+  <section class="inspection" class:summary={!nav.count} aria-label="脱敏详情">
+    <aside>
+      <h2>识别内容</h2>
+      {#each categories as group}
+        {@const entries = types.filter(([kind]) => category(kind) === group.key)}
+        {#if entries.length}
+          <h3>{group.title}</h3>
+          {#each entries as [kind, total]}
+            {@const values = nav.kinds.get(kind)}
+            {#if values?.size}
+              <Button variant="subnavigation" size="subnavigation" class="w-full"
+                aria-current={current?.kind === kind ? "page" : undefined}
+                aria-expanded={expanded === kind}
+                onclick={() => {
+                  if (expanded === kind) expanded = "";
+                  else void locate(values.values().next().value?.[0]);
+                }}>
+                {#if expanded === kind}<ChevronDown />{:else}<ChevronRight />{/if}
+                <span class="name">{privacyLabel(kind)}</span>{values.size} 个
               </Button>
-            </header>
-            <div
-              class="privacy-comparison-grid"
-              id={`privacy-message-${record.id}-${index}`}
-            >
-              <div class="privacy-message-pane">
-                <span class="privacy-pane-label">脱敏前</span>
-                <p class="privacy-message-text">
-                  {#each item.parts as part, partIndex}
-                    {#if part.kind}
-                      {@const ordinal = replacementOrdinal(item.parts, partIndex)}
-                      {#if isRevealed}
-                        <mark class="privacy-original-value">{revealedValue(values, ordinal)}</mark>
-                      {:else}
-                        <mark class="privacy-masked-value">{part.masked || "***"}</mark>
-                      {/if}
-                    {:else}{part.text ?? ""}{/if}
+              {#if expanded === kind}
+                <div class="children">
+                  {#each [...values] as [key, hits], i}
+                    <Button variant="navigation" size="subnavigation" class="w-full"
+                      aria-current={current?.key === key && current.kind === kind ? "page" : undefined}
+                      onclick={() => locate(hits[0])}>
+                      <span class="name">{privacyLabel(kind)} {i+1}</span>{number(hits.length)} 处
+                    </Button>
                   {/each}
-                </p>
-              </div>
-              <div class="privacy-message-pane privacy-sent-pane">
-                <span class="privacy-pane-label">实际发送</span>
-                {#if blocked}
-                  <p class="privacy-blocked-value">请求已在发送前拦截，没有发给模型。</p>
-                {:else}
-                  <p class="privacy-message-text">
-                    {#each item.parts as part}
-                      {#if part.kind}
-                        <span class="privacy-alias-value">{part.alias || "—"}</span>
-                      {:else}{part.text ?? ""}{/if}
-                    {/each}
-                  </p>
+                </div>
+              {/if}
+            {:else}
+              <div class="stat"><span>{privacyLabel(kind)}</span>{number(total)} 次{nav.count ? " · 无对照" : ""}</div>
+            {/if}
+          {/each}
+        {/if}
+      {/each}
+      {#if !nav.count}
+        <p class="notice">{trace.state === "expired" ? "消息对照已随正文清理。" : trace.state === "unavailable" ? "当前无法读取消息对照。" : "此记录未保存消息对照，仅可查看识别统计。"}</p>
+        {#if trace.state === "unavailable"}<Button variant="outline" size="xs" onclick={load}>重试</Button>{/if}
+      {/if}
+    </aside>
+    {#if nav.count}
+      <section class="viewer" aria-label="消息内容">
+        <div class="toolbar">
+          <h2>消息内容</h2>
+          {#if !blocked}
+            {#each [false,true] as compare}
+              <Button size="xs" variant={diff === compare ? "secondary" : "ghost"}
+                aria-pressed={diff === compare} onclick={() => { diff = compare; void locate(current); }}>
+                {compare ? "修改对照" : "脱敏后"}
+              </Button>
+            {/each}
+          {/if}
+        </div>
+        {#if trace.truncated || nav.count < (record.privacy?.hits ?? 0)}
+          <p class="notice">{trace.truncated ? "对照已截断。" : ""}仅可定位已保存的 {number(nav.count)} 处正文命中。</p>
+        {/if}
+        <div class="messages">
+          {#each nav.messages as message}
+            {#if message.ordinal}
+              <div class="message">
+                <Button variant="ghost" size="disclosure" aria-expanded={open === message.index}
+                  onclick={() => locate(open === message.index ? undefined : message.parts.find(part => part.hit)?.hit)}>
+                  {#if open === message.index}<ChevronDown />{:else}<ChevronRight />{/if}
+                  <span class="name">{message.label} · {message.field}</span>{message.ordinal} 处
+                </Button>
+                {#if message.index === open}
+                  {#each blocked ? [true] : diff ? [true,false] : [false] as masked}
+                    <div class="body" class:removed={diff && masked} class:added={diff && !masked}>
+                      {#if diff}<b>{masked ? "−" : "+"}</b>{/if}
+                      <p>{#each message.parts as part}{@const hit = part.hit}{#if hit && (!masked || blocked)}<mark id={hit === current ? "privacy-focus" : undefined}><Button variant="metric" size="table-inline" aria-pressed={hit === current} onclick={() => locate(hit)}>{blocked ? "***" : hit.alias}</Button></mark>{:else}{hit ? "***" : part.text}{/if}{/each}</p>
+                    </div>
+                  {/each}
                 {/if}
               </div>
-            </div>
-            {#if revealNotes[index]}
-              <p class="privacy-reveal-note" role="status">{revealNotes[index]}</p>
             {/if}
-          </li>
-        {/each}
-      </ol>
-    {:else if trace?.state === "expired"}
-      <p class="privacy-detail-status">
-        <Info aria-hidden="true" />正文消息对照已随保留期清理，无法查看具体内容。下方仍保留识别类型统计。
-      </p>
-    {:else if trace?.state === "none"}
-      <p class="privacy-detail-status">
-        <Info aria-hidden="true" />这条记录没有保存正文消息对照，可能只命中请求头或正文未采集。
-      </p>
-    {:else if trace?.state === "available"}
-      <p class="privacy-detail-status">
-        <Info aria-hidden="true" />这条记录没有可展示的正文替换片段。
-      </p>
-    {:else if trace?.state === "unavailable"}
-      <div class="privacy-detail-status">
-        <span><Info aria-hidden="true" />暂时无法读取消息对照。</span>
-        <Button variant="text" size="inline" onclick={() => retry++}>
-          <RefreshCw aria-hidden="true" />重试
-        </Button>
-      </div>
-    {:else}
-      <p class="privacy-detail-status">
-        <Info aria-hidden="true" />暂无可展示的消息对照。
-      </p>
+          {/each}
+        </div>
+        {#if current}
+          {@const selected = current}
+          <section class="selection">
+            <div class="toolbar">
+              <h2>{privacyLabel(selected.kind)}</h2>
+              <span>{offset+1} / {positions.length}</span>
+              <Button variant="ghost" size="icon-sm" aria-label="上一处" disabled={offset <= 0} onclick={() => locate(positions[offset-1])}><ArrowUp /></Button>
+              <Button variant="ghost" size="icon-sm" aria-label="下一处" disabled={offset+1 >= positions.length} onclick={() => locate(positions[offset+1])}><ArrowDown /></Button>
+            </div>
+            <div class="value"><span>原始内容</span><code>{original || "***"}</code>
+              <Button variant="text" size="table-inline" disabled={busy} onclick={() => reveal(selected)}>
+                {#if original}<EyeOff />隐藏原值{:else}<Eye />{busy ? "读取中" : "显示原值"}{/if}
+              </Button>
+            </div>
+            {#if note}<p role="status">{note}</p>{/if}
+            {#if !blocked}<div class="value"><span>替换代号</span><code>{selected.alias}</code></div>{/if}
+          </section>
+        {/if}
+      </section>
     {/if}
   </section>
+  <footer>
+    {types.length} 类敏感信息
+    {#if record.privacy?.distinct} · {number(record.privacy.distinct)} 个不同值{/if}
+    · 累计{blocked ? "命中" : "替换"} {number(record.privacy?.hits ?? 0)} 次
+  </footer>
+{/if}
 
-  {#if kinds.length}
-    <section class="privacy-types" aria-label="识别类型与数量">
-      <h4>识别类型与数量</h4>
-      <div class="privacy-type-grid">
-        {#each kinds as [kind, count]}
-          <div class="privacy-type-row">
-            <span>{privacyLabel(kind)}</span>
-            <strong>{number(count)}<small>处</small></strong>
-          </div>
-        {/each}
-      </div>
-      <p class="privacy-detail-footnote">
-        <Info aria-hidden="true" />数量按替换位置统计，同一个原值出现多次会分别计数。
-      </p>
-    </section>
-  {/if}
-</section>
+<style>
+  .top, .toolbar, .value, .stat {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .top, footer, .notice, h3, .toolbar, .value, .stat {
+    color: var(--muted-foreground);
+    font-size: 12px;
+  }
+  .top { flex-wrap: wrap; }
+  .top strong { margin-left: auto; color: var(--positive); }
+  .top .blocked, [role="alert"] { color: var(--destructive); }
+  h1, h2 { color: var(--foreground); font-weight: 600; }
+  h1 { font-size: 17px; overflow-wrap: anywhere; }
+  h2 { font-size: 14px; margin-right: auto; }
+  .inspection {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: clamp(190px, 24%, 280px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    overflow: hidden;
+  }
+  .summary { display: block; overflow: auto; }
+  .summary aside { max-width: 720px; border: 0; }
+  aside { overflow: auto; padding: 18px 14px; border-right: 1px solid var(--border); }
+  aside h2, h3 { padding-inline: 9px; }
+  h3 { margin: 20px 0 6px; }
+  .stat { justify-content: space-between; padding: 7px 9px; }
+  .stat span { color: var(--foreground); font-size: 13px; }
+  .children { margin: 3px 0 5px 16px; padding-left: 6px; border-left: 1px solid var(--border); }
+  .name { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  .viewer { display: flex; flex-direction: column; min-width: 0; }
+  .toolbar { padding: 13px 18px; gap: 4px; }
+  .messages { flex: 1; overflow: auto; border-top: 1px solid var(--border); }
+  .message { border-bottom: 1px solid var(--border); }
+  .body { display: flex; gap: 10px; margin: 0 16px 12px; padding: 12px; background: var(--muted); border-radius: 7px; }
+  .body p { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 2; }
+  .removed { background: color-mix(in srgb, var(--destructive) 6%, var(--card)); }
+  .added { background: color-mix(in srgb, var(--positive) 8%, var(--card)); }
+  mark { background: var(--accent); color: var(--primary); padding: 2px 3px; border-radius: 4px; }
+  #privacy-focus { outline: 1px solid var(--primary); scroll-margin: 48px; }
+  .selection { padding: 10px 18px 16px; border-top: 1px solid var(--border); max-height: 42%; overflow: auto; }
+  .selection .toolbar { padding: 0; }
+  .value { margin-top: 6px; flex-wrap: wrap; }
+  code { color: var(--foreground); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .notice { padding: 0 18px 12px; }
+  aside .notice { margin-top: 18px; border-top: 1px solid var(--border); padding: 16px 9px; }
+  footer { font-variant-numeric: tabular-nums; }
+  @container workspace (max-width: 640px) {
+    .inspection { grid-template-columns: 1fr; grid-template-rows: 28% minmax(0, 1fr); }
+    aside { border-right: 0; border-bottom: 1px solid var(--border); }
+  }
+</style>

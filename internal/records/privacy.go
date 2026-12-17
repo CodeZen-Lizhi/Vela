@@ -51,6 +51,8 @@ type PrivacyPage struct {
 	Requests int `json:"requests"`
 	Blocked  int `json:"blocked"`
 	Total    int `json:"total"`
+	// CredentialRequests 按逻辑请求计数，包含多个凭据也只计一次。
+	CredentialRequests int `json:"credentialRequests"`
 	// Hits、Micros 为命中总次数和累计脱敏微秒数。
 	Hits   int   `json:"hits"`
 	Micros int64 `json:"micros"`
@@ -75,9 +77,34 @@ func NotePrivacy(ctx context.Context, p privacy.PrivacySummary) {
 
 // PrivacyStats 对已结束请求使用左闭右开的毫秒区间，同一查询同时给出汇总和当前页。
 func (s *Store) PrivacyStats(ctx context.Context, from, to int64, page int) (PrivacyPage, error) {
+	return s.FilteredPrivacyStats(ctx, from, to, page, "", "")
+}
+
+// privacyCategory 识别内置规则所属分组，自定义规则仅在不限类型时展示。
+func privacyCategory(kind string) string {
+	switch kind {
+	case "API_KEY", "TOKEN", "PRIVATE_KEY", "PASSWORD", "AUTH", "COOKIE":
+		return "secrets"
+	case "PHONE", "EMAIL", "ID_CARD", "BANK_CARD":
+		return "personal"
+	case "USERNAME", "WORKDIR", "HOSTNAME", "PRIVATE_IP", "PUBLIC_IP", "GIT", "DOMAIN", "TIMEZONE", "LOCALE":
+		return "environment"
+	default:
+		return ""
+	}
+}
+
+// FilteredPrivacyStats 在汇总和分页前按命中类别及处理结果筛选，空字符串表示不限。
+func (s *Store) FilteredPrivacyStats(ctx context.Context, from, to int64, page int, category, result string) (PrivacyPage, error) {
 	p := PrivacyPage{Kinds: map[string]int{}, Providers: map[string]int{}, Days: map[string]int{}, Rows: []Record{}}
 	if page < 1 || to <= from {
 		return p, errors.New("隐私统计时间或页码无效")
+	}
+	if category != "" && category != "secrets" && category != "personal" && category != "environment" {
+		return p, errors.New("未知的脱敏筛选类型")
+	}
+	if result != "" && result != "blocked" && result != "masked" {
+		return p, errors.New("未知的脱敏处理结果")
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT started_at,json_extract(document,'$.providerName'),json_extract(document,'$.privacy'),document
  FROM request_records WHERE started_at>=? AND started_at<? AND ended_at>0 AND json_extract(document,'$.privacy.hits')>0 ORDER BY started_at DESC,rowid DESC`, from, to)
@@ -95,6 +122,23 @@ func (s *Store) PrivacyStats(ctx context.Context, from, to int64, page int) (Pri
 		var info privacy.PrivacySummary
 		if err = json.Unmarshal([]byte(raw), &info); err != nil {
 			return p, err
+		}
+		if result != "" && info.Blocked != (result == "blocked") {
+			continue
+		}
+		matched, credential := category == "", false
+		for kind, count := range info.Kinds {
+			if count > 0 {
+				group := privacyCategory(kind)
+				matched = matched || category == group
+				credential = credential || group == "secrets"
+			}
+		}
+		if !matched {
+			continue
+		}
+		if credential {
+			p.CredentialRequests++
 		}
 		if p.Total/20 == page-1 {
 			var r Record

@@ -600,6 +600,8 @@ export interface PrivacyPage {
   requests: number;
   blocked: number;
   total: number;
+  /** CredentialRequests 按逻辑请求计数，包含多个凭据也只计一次。 */
+  credentialRequests: number;
   /** Hits、Micros 为命中总次数和累计脱敏微秒数。 */
   hits: number;
   micros: number;
@@ -1494,6 +1496,10 @@ export const VelaService = {
   /** ExportConfigurationFile 生成密码加密配置并通过原生对话框保存；取消返回 false，写入失败保留已有目标文件。 */
   exportConfigurationFile(password: string): Promise<boolean> {
     return call("VelaService.ExportConfigurationFile", password);
+  },
+  /** FilteredPrivacyStats 返回同一日期、信息类别及处理结果范围内的统计与当前页记录。 */
+  filteredPrivacyStats(from: number, to: number, page: number, category: string, result: string): Promise<PrivacyPage> {
+    return call("VelaService.FilteredPrivacyStats", from, to, page, category, result);
   },
   /** GlobalProxy 读取唯一的全局网络设置。 */
   globalProxy(): Promise<Proxy> {

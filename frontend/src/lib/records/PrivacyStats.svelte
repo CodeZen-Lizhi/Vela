@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from "svelte";
+  import Filter from "./Filter.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import { Button } from "$lib/components/ui/button";
   import * as Alert from "$lib/components/ui/alert";
@@ -14,9 +16,8 @@
     type RecordsRecord,
   } from "$lib/generated/mygo";
   import { errorMessage } from "$lib/settings/sections";
-  import { privacyLabel } from "$lib/settings/privacy";
+  import { privacyGroups, privacyLabel } from "$lib/settings/privacy";
   import {
-    ChevronDown,
     ChevronLeft,
     ChevronRight,
     LoaderCircle,
@@ -49,7 +50,25 @@
   let loading = $state(desktop);
   let error = $state("");
   let stats = $state<PrivacyPage | null>(null);
-  let openID = $state("");
+  /** 类型和处理结果可以组合，后端按同一条件汇总和分页。 */
+  const categories = [
+    { value: "", label: "全部请求" },
+    { value: "secrets", label: "包含凭据" },
+    { value: "personal", label: "包含个人信息" },
+    { value: "environment", label: "包含环境信息" },
+  ];
+  const results = [
+    { value: "masked", label: "已脱敏" },
+    { value: "blocked", label: "已拦截" },
+  ];
+  let category = $state("");
+  let result = $state("");
+
+  /** 详情独占工作区，返回时恢复表格的滚动位置和操作焦点。 */
+  let selected = $state<RecordsRecord | null>(null);
+  let list = $state<HTMLDivElement>();
+  let scrollTop = 0;
+  let scrollLeft = 0;
 
   const pages = $derived(
     Math.max(1, Math.ceil((stats?.total ?? 0) / pageSize)),
@@ -75,33 +94,67 @@
             .toString());
     end = to ?? now.toString();
     page = 1;
-    openID = "";
     revision++;
   }
 
   /** 刷新重算快捷范围的当前日期；自定义区间保持原起止日。 */
   function refresh(): void {
     if (range === "custom") {
-      openID = "";
       revision++;
       return;
     }
     setRange(range);
   }
 
-  /** 翻页或收起记录都会销毁已显示的原值状态。 */
+  /** 切换列表页码。 */
   function turn(next: number): void {
-    openID = "";
     page = next;
   }
 
-  /** 展开或收起一行；收起后子组件卸载并清除已查看原值。 */
-  function toggle(id: string): void {
-    openID = openID === id ? "" : id;
+  /** 变更筛选后仅请求新结果中的第一页。 */
+  function filter(nextCategory: string, nextResult: string): void {
+    category = nextCategory;
+    result = nextResult;
+    page = 1;
   }
 
-  /** 整行可点击，文本选择与行内按钮仍独立处理。 */
-  function toggleFromRow(event: MouseEvent, id: string): void {
+  /** 记录列表位置，避免保留不可见的表格节点。 */
+  function inspect(row: RecordsRecord): void {
+    scrollTop = list?.scrollTop ?? 0;
+    scrollLeft = list?.scrollLeft ?? 0;
+    selected = row;
+  }
+
+  /** 返回列表时等待表格重新挂载，再恢复上次查看的位置。 */
+  async function back(): Promise<void> {
+    const id = selected?.id;
+    selected = null;
+    await tick();
+    if (!list || !id) return;
+    list.scrollTop = scrollTop;
+    list.scrollLeft = scrollLeft;
+    list.querySelector<HTMLButtonElement>(
+      `[data-privacy-record-id="${CSS.escape(id)}"] button`,
+    )?.focus({ preventScroll: true });
+  }
+
+  /** 列表优先展示具体凭据，将重复的环境字段合并为一个类别。 */
+  function kindLabels(kinds: Record<string, number>): string[] {
+    const [credentials, personal, environment] = privacyGroups;
+    const labels = new Set<string>();
+    for (const key of Object.keys(credentials.labels)) {
+      if (kinds[key]) labels.add(privacyLabel(key));
+    }
+    for (const key of Object.keys(kinds)) {
+      if (Object.hasOwn(environment.labels, key)) labels.add(environment.title);
+      else if (Object.hasOwn(personal.labels, key)) labels.add(personal.title);
+      else labels.add(privacyLabel(key));
+    }
+    return [...labels];
+  }
+
+  /** 文本选择与行内按钮仍独立处理。 */
+  function inspectFromRow(event: MouseEvent, row: RecordsRecord): void {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
@@ -113,7 +166,7 @@
       event.target.closest("button,a,input,select,textarea")
     )
       return;
-    toggle(id);
+    inspect(row);
   }
 
   /** 每次查询或页码变化都读取新快照，旧响应不能覆盖当前范围。 */
@@ -126,11 +179,12 @@
     const from = parseDate(requestedStart).toDate(timezone).getTime();
     const to = parseDate(requestedEnd).add({ days: 1 }).toDate(timezone).getTime();
     let stale = false;
-    openID = "";
     stats = null;
     loading = true;
     error = "";
-    void VelaService.privacyStats(from, to, requestedPage)
+    void VelaService.filteredPrivacyStats(
+      from, to, requestedPage, category, result,
+    )
       .then((data) => {
         if (stale) return;
         const nextPages = Math.max(1, Math.ceil(data.total / pageSize));
@@ -203,9 +257,17 @@
 </script>
 
 <div class="workspace-page privacy-page">
+  {#if selected}
+    <PrivacyRecordDetail record={selected} onBack={back} />
+  {:else}
+    {@render requestList()}
+  {/if}
+</div>
+
+{#snippet requestList()}
   <PageHeader
     title="脱敏记录"
-    description="查看 Vela 在发送内容前识别并替换了哪些敏感信息。原始内容不会出现在这里。"
+    description="查看请求中的敏感信息及其处理结果。"
   >
     {#snippet actions()}
       <OverviewDateRange
@@ -229,6 +291,27 @@
       </Button>
     {/snippet}
   </PageHeader>
+
+  {#if desktop}
+    <div class="privacy-list-filters">
+      {#each categories as option}
+        <Button
+          size="sm"
+          variant={category === option.value ? "secondary" : "ghost"}
+          aria-pressed={category === option.value}
+          onclick={() => filter(option.value, result)}
+        >{option.label}</Button>
+      {/each}
+      <div class="privacy-result-filter">
+        <Filter
+          id="privacy-result"
+          title="处理结果"
+          options={results}
+          bind:value={() => result, (next) => filter(category, next)}
+        />
+      </div>
+    </div>
+  {/if}
 
   <div class="privacy-stage">
     {#if !desktop}
@@ -259,20 +342,10 @@
         aria-busy={loading}
       >
         <div class="privacy-summary-band" aria-live="polite">
-          <span class="privacy-summary-icon" aria-hidden="true">
-            <ShieldCheck />
-          </span>
           <p class="privacy-summary-copy">
-            <span>
-              {rangeScope(range, start, end)}有
-              <strong>{number(stats.requests)}</strong> 条记录完成脱敏，共替换
-              <strong>{number(stats.hits)}</strong> 处敏感信息。
-            </span>
-            {#if stats.blocked > 0}
-              <span class="privacy-summary-extra">
-                另有 <strong>{number(stats.blocked)}</strong> 条记录在发送前被拦截。
-              </span>
-            {/if}
+            <span>{rangeScope(range, start, end)}{category || result ? "符合筛选条件的" : ""}请求 <strong>{number(stats.total)}</strong> 条</span>
+            <span>包含凭据 <strong>{number(stats.credentialRequests)}</strong> 条</span>
+            <span>已拦截 <strong>{number(stats.blocked)}</strong> 条</span>
           </p>
         </div>
 
@@ -280,6 +353,7 @@
           <!-- 独立滚动区需要键盘焦点，支持方向键与翻页键浏览列表。 -->
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
           <div
+            bind:this={list}
             class="privacy-table-scroll list-scroll"
             role="region"
             aria-label="脱敏记录列表内容"
@@ -288,55 +362,39 @@
             <Table.Root class="privacy-table">
               <colgroup>
                 <col class="privacy-col-time" />
-                <col class="privacy-col-result" />
                 <col class="privacy-col-model" />
                 <col class="privacy-col-provider" />
                 <col class="privacy-col-kinds" />
-                <col class="privacy-col-hits" />
+                <col class="privacy-col-result" />
                 <col class="privacy-col-toggle" />
               </colgroup>
               <Table.Header variant="list">
                 <Table.Row>
                   <Table.Head>时间</Table.Head>
-                  <Table.Head>处理结果</Table.Head>
                   <Table.Head>处理模型</Table.Head>
                   <Table.Head>供应商</Table.Head>
-                  <Table.Head>识别到的主要内容</Table.Head>
-                  <Table.Head class="privacy-hits-head">替换处数</Table.Head>
+                  <Table.Head>识别内容</Table.Head>
+                  <Table.Head>处理结果</Table.Head>
                   <Table.Head class="privacy-toggle-head">
-                    <span class="sr-only">展开详情</span>
+                    <span class="sr-only">查看详情</span>
                   </Table.Head>
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {#each stats.rows as row (row.id)}
                   {#if row.privacy}
-                    {@const expanded = openID === row.id}
-                    {@const weights = Object.entries(row.privacy.kinds).sort(
-                      (a, b) => b[1] - a[1],
-                    )}
-                    {@const shownKinds = weights.slice(0, 3)}
-                    {@const remainingKinds = weights.length - shownKinds.length}
-                    {@const target = recordTarget(row)}
+                    {@const labels = kindLabels(row.privacy.kinds)}
+                    {@const provider = row.privacy.blocked ? "未发送" : recordTarget(row).providerName}
                     <Table.Row
-                      class={`privacy-record-row${expanded ? " privacy-row-open" : ""}`}
+                      class="privacy-record-row"
                       data-privacy-record-id={row.id}
-                      onclick={(event) => toggleFromRow(event, row.id)}
+                      onclick={(event) => inspectFromRow(event, row)}
                     >
                       <Table.Cell>
                         <div class="privacy-time-cell">
                           <strong>{date(row.startedAt)}</strong>
                           <small>{dayLabel(row.startedAt)}</small>
                         </div>
-                      </Table.Cell>
-                      <Table.Cell>
-                        <span
-                          class:privacy-result-blocked={row.privacy.blocked}
-                          class="privacy-result"
-                        >
-                          <span class="privacy-status-dot" aria-hidden="true"></span>
-                          {row.privacy.blocked ? "已拦截" : "已脱敏"}
-                        </span>
                       </Table.Cell>
                       <Table.Cell>
                         <div class="privacy-model-cell">
@@ -353,61 +411,39 @@
                         </div>
                       </Table.Cell>
                       <Table.Cell>
-                        <Hint overflowOnly text={target.providerName}>
+                        <Hint overflowOnly text={provider}>
                           {#snippet children(hintProps)}
                             <span {...hintProps} class="privacy-provider-name">
-                              {target.providerName}
+                              {provider}
                             </span>
                           {/snippet}
                         </Hint>
                       </Table.Cell>
                       <Table.Cell>
                         <div class="privacy-kinds-copy">
-                          {#each shownKinds as [kind, count], index}
-                            {#if index > 0}
-                              <span class="privacy-kind-separator" aria-hidden="true">·</span>
-                            {/if}
-                            <span class="privacy-kind-item">
-                              {privacyLabel(kind)} <strong>{number(count)}</strong>
-                            </span>
-                          {/each}
-                          {#if remainingKinds > 0}
-                            <span class="privacy-kinds-more">另有 {remainingKinds} 类</span>
-                          {/if}
+                          {labels.join(" · ")}
                         </div>
                       </Table.Cell>
-                      <Table.Cell class="privacy-count-cell">
-                        {#if row.privacy.blocked}
-                          <span class="privacy-count-dash" aria-label="未替换">—</span>
-                        {:else}
-                          <strong>{number(row.privacy.hits)}</strong><small>处</small>
-                        {/if}
+                      <Table.Cell>
+                        <span
+                          class:privacy-result-blocked={row.privacy.blocked}
+                          class="privacy-result"
+                        >
+                          <span class="privacy-status-dot" aria-hidden="true"></span>
+                          {row.privacy.blocked ? "已拦截" : "已脱敏"}
+                        </span>
                       </Table.Cell>
                       <Table.Cell class="privacy-toggle-cell">
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          aria-label={`${expanded ? "收起" : "展开"} ${modelName(row)} 的脱敏详情`}
-                          aria-expanded={expanded}
-                          aria-controls={`privacy-detail-${row.id}`}
-                          onclick={() => toggle(row.id)}
+                          aria-label={`查看 ${modelName(row)} 的脱敏详情`}
+                          onclick={() => inspect(row)}
                         >
-                          <ChevronDown
-                            class={`privacy-chevron${expanded ? " privacy-chevron-open" : ""}`}
-                            aria-hidden="true"
-                          />
+                          <ChevronRight aria-hidden="true" />
                         </Button>
                       </Table.Cell>
                     </Table.Row>
-                    {#if expanded}
-                      <Table.Row class="privacy-detail-row">
-                        <Table.Cell colspan={7} class="privacy-detail-cell">
-                          <div id={`privacy-detail-${row.id}`}>
-                            <PrivacyRecordDetail record={row} />
-                          </div>
-                        </Table.Cell>
-                      </Table.Row>
-                    {/if}
                   {/if}
                 {/each}
               </Table.Body>
@@ -419,9 +455,9 @@
               <Empty.Media>
                 <ShieldCheck class="size-4" aria-hidden="true" />
               </Empty.Media>
-              <Empty.Title>这个时间范围内没有脱敏记录</Empty.Title>
+              <Empty.Title>没有符合条件的脱敏记录</Empty.Title>
               <Empty.Description>
-                切换日期范围，或在 Vela 处理需要脱敏的请求后再刷新。
+                尝试调整日期范围或筛选条件。
               </Empty.Description>
             </Empty.Root>
           </div>
@@ -456,4 +492,4 @@
       </section>
     {/if}
   </div>
-</div>
+{/snippet}
