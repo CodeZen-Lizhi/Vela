@@ -32,8 +32,6 @@
   import Choice from "$lib/providers/Choice.svelte";
   import { errorMessage } from "$lib/settings/sections";
   import Filter from "./Filter.svelte";
-  import * as Tabs from "$lib/components/ui/tabs";
-  import PrivacyStats from "./PrivacyStats.svelte";
   import Detail from "./Detail.svelte";
   import { elapsedClock } from "./elapsed-clock.svelte";
   import { rowMist } from "./row-mist";
@@ -280,14 +278,9 @@
   });
 </script>
 
-<Tabs.Root value="requests" class="records-page list-page">
-  <PageHeader title="使用记录" description="请求明细 · 用量、估算费用与执行路径">
-    {#snippet actions()}<Tabs.List aria-label="使用记录分类">
-      <Tabs.Trigger value="requests">请求记录</Tabs.Trigger>
-      <Tabs.Trigger value="privacy">脱敏统计</Tabs.Trigger>
-    </Tabs.List>{/snippet}
-  </PageHeader>
-  <Tabs.Content value="requests" class="records-surface list-surface" aria-label="请求记录">
+<div class="records-page list-page">
+  <PageHeader title="使用记录" description="请求明细 · 用量、估算费用与执行路径" />
+  <section class="records-surface list-surface" aria-label="请求记录">
   {#if !desktop}<Alert.Root variant="info"><Alert.Description>
       浏览器预览：请在 Vela 桌面应用中查询真实请求记录。
     </Alert.Description></Alert.Root>{/if}
@@ -513,11 +506,8 @@
         </nav>
       </div>
     </footer>
-  </Tabs.Content>
-  <Tabs.Content value="privacy" class="workspace-content">
-    <PrivacyStats {desktop} onselect={(id)=>selected=id}/>
-  </Tabs.Content>
-</Tabs.Root>
+  </section>
+</div>
 <!-- 参数紧随模型名且保持同一行；长名称省略，上游映射保留独立信息行。 -->
 {#snippet modelCell(row: RecordsRecord)}
   <div class="record-model-line" data-column-line>
