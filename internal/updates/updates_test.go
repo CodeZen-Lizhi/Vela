@@ -43,7 +43,7 @@ func (b *fakeBackend) Download(ctx context.Context, progress func(int64, int64))
 }
 
 // Restart 记录实际进入重启契约的次数，不结束测试进程。
-func (b *fakeBackend) Restart() { b.restarts.Add(1) }
+func (b *fakeBackend) Restart() error { b.restarts.Add(1); return nil }
 
 // waitPhase 在有界时间内观察异步状态，不复制业务逻辑。
 func waitPhase(t *testing.T, m *Manager, phase string) Status {

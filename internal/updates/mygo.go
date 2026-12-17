@@ -3,6 +3,7 @@ package updates
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -42,5 +43,15 @@ func (b *desktopBackend) Download(ctx context.Context, progress func(int64, int6
 	return b.release.Install(ctx, progress)
 }
 
-// Restart 使用正常退出链路，MyGo 在进程退出后完成替换并启动新版。
-func (b *desktopBackend) Restart() { mygo.App.Relaunch() }
+// Restart 正常退出并在安装完成后打开新版。
+func (b *desktopBackend) Restart() error {
+	if runtime.GOOS == "darwin" {
+		if err := scheduleMacUpdateRelaunch(); err != nil {
+			return err
+		}
+		mygo.App.Quit()
+		return nil
+	}
+	mygo.App.Relaunch()
+	return nil
+}

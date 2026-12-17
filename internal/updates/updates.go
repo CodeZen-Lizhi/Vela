@@ -41,8 +41,8 @@ type Backend interface {
 	Check(context.Context) (*Release, error)
 	// Download 下载已检查版本，回报字节进度并验证签名。
 	Download(context.Context, func(int64, int64)) error
-	// Restart 按正常退出链路重新启动已校验的版本。
-	Restart()
+	// Restart 按正常退出链路重新启动已校验的版本，返回发起失败的原因。
+	Restart() error
 }
 
 // Manager 串行管理检查和下载，关闭时取消并等待任务，不因切换设置分类中断下载。
@@ -144,7 +144,12 @@ func (m *Manager) Restart() error {
 	}
 	m.state.Phase = "restarting"
 	m.mu.Unlock()
-	m.backend.Restart()
+	if err := m.backend.Restart(); err != nil {
+		m.mu.Lock()
+		m.state.Phase = "ready"
+		m.mu.Unlock()
+		return err
+	}
 	return nil
 }
 
