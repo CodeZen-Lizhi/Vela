@@ -194,7 +194,7 @@ func PrepareStreamCapture(req *http.Request, forceStream bool) (func(*http.Respo
 		run.mu.Unlock()
 		b.ReadCloser = resp.Body
 		b.attempt.Status = resp.StatusCode
-		b.payload.ResponseHeaders = sanitize(safeHeaders(resp.Header), secrets)
+		b.payload.ResponseHeaders = run.clean(sanitize(safeHeaders(resp.Header), secrets))
 		resp.Body = b
 		return resp, nil
 	}, nil
@@ -464,7 +464,7 @@ func (b *captureBody) complete() {
 		if b.attempt.Status >= 400 && b.attempt.Error == "" {
 			b.attempt.Error = http.StatusText(b.attempt.Status)
 		}
-		b.payload.ResponseBody = sanitize(b.raw.String(), b.secrets)
+		b.payload.ResponseBody = b.run.clean(sanitize(b.raw.String(), b.secrets))
 		if b.attempt.Status >= 400 {
 			b.attempt.Error = upstreamErrorSummary(b.attempt.Error, b.payload.ResponseBody)
 		}

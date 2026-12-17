@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { privacyHits } from "$lib/settings/privacy";
   import * as Alert from "$lib/components/ui/alert";
   import { Hint } from "$lib/components/ui/tooltip";
   import { VelaService, type RecordsRecord } from "$lib/generated/mygo";
@@ -164,6 +165,17 @@
           <Card.Root size="sm"><Card.Content><span>输出速度</span><strong>{record.outputRate == null ? "—" : `${compact(record.outputRate)} TPS`}</strong></Card.Content></Card.Root>
           <Card.Root size="sm"><Card.Content><span>首字耗时</span><strong>{duration(record.firstByteMillis)}</strong></Card.Content></Card.Root>
         </section>
+        {#if record.privacy}
+          {@const info=record.privacy}
+          <Alert.Root variant={info.blocked?"destructive":"info"}>
+            <Alert.Title>{info.blocked?"隐私保护已拦截":info.hits?"已脱敏":"隐私检查未命中"}</Alert.Title>
+            <Alert.Description>
+              命中 {info.hits} 处 · {info.distinct} 个不同值 · {(info.micros/1000).toFixed(2)} ms
+              {#if info.unresolved} · 未还原 {info.unresolved} 处{/if}
+              <div>{privacyHits(info.kinds)}</div>
+            </Alert.Description>
+          </Alert.Root>
+        {/if}
         {#if failure}<Alert.Root variant="destructive"><Alert.Description>{failure}</Alert.Description></Alert.Root>{/if}
         {#if !record.usage}<p class="record-detail-note">{record.state === "active" ? "请求进行中，用量与估算费用尚未结算。" : record.state === "local" ? "请求未发上游，无上游用量。" : "上游未提供可验证用量，未知值不显示为零。"}</p>{/if}
         {#if record.circuitSourceId}<Alert.Root variant="info"><Alert.Description>本地熔断 · 触发请求 <Button variant="link" size="inline" onclick={() => openSource(record!.circuitSourceId)}>{record.circuitSourceId}</Button></Alert.Description></Alert.Root>{/if}

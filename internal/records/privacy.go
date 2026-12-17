@@ -1,0 +1,96 @@
+package records
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/CodeZen-Lizhi/vela/internal/privacy"
+	"time"
+)
+
+// PrivacyPage 按命中规则的逻辑请求汇总，重试不重复计数。
+type PrivacyPage struct {
+	// Requests、Blocked、Total 为替换、拦截和两者合计的请求数。
+	Requests int `json:"requests"`
+	Blocked  int `json:"blocked"`
+	Total    int `json:"total"`
+	// Hits、Micros 为命中总次数和累计脱敏微秒数。
+	Hits   int   `json:"hits"`
+	Micros int64 `json:"micros"`
+	// Kinds 计位置，Providers 与 Days 分别按最终供应商及本机日期计请求。
+	Kinds     map[string]int `json:"kinds"`
+	Providers map[string]int `json:"providers"`
+	Days      map[string]int `json:"days"`
+	// Rows 每页最多返回二十条，不读取正文。
+	Rows []Record `json:"rows"`
+}
+
+// NotePrivacy 在同步输出结束后记录命中结果，不持有会话映射。
+func NotePrivacy(ctx context.Context, p privacy.PrivacySummary) {
+	run, _ := ctx.Value(sessionKey{}).(*session)
+	if run == nil {
+		return
+	}
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	run.record.Privacy = &p
+}
+
+// PrivacyStats 对已结束请求使用左闭右开的毫秒区间，同一查询同时给出汇总和当前页。
+func (s *Store) PrivacyStats(ctx context.Context, from, to int64, page int) (PrivacyPage, error) {
+	p := PrivacyPage{Kinds: map[string]int{}, Providers: map[string]int{}, Days: map[string]int{}, Rows: []Record{}}
+	if page < 1 || to <= from {
+		return p, errors.New("隐私统计时间或页码无效")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT started_at,json_extract(document,'$.providerName'),json_extract(document,'$.privacy'),document
+ FROM request_records WHERE started_at>=? AND started_at<? AND ended_at>0 AND json_extract(document,'$.privacy.hits')>0 ORDER BY started_at DESC,rowid DESC`, from, to)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at int64
+		var name *string
+		var raw, doc string
+		if err = rows.Scan(&at, &name, &raw, &doc); err != nil {
+			return p, err
+		}
+		var info privacy.PrivacySummary
+		if err = json.Unmarshal([]byte(raw), &info); err != nil {
+			return p, err
+		}
+		if p.Total/20 == page-1 {
+			var r Record
+			if err = json.Unmarshal([]byte(doc), &r); err != nil {
+				return p, err
+			}
+			p.Rows = append(p.Rows, r)
+		}
+		p.Total++
+		if info.Blocked {
+			p.Blocked++
+		} else {
+			p.Requests++
+		}
+		p.Hits += info.Hits
+		p.Micros += info.Micros
+		for k, n := range info.Kinds {
+			p.Kinds[k] += n
+		}
+		provider := "未发送"
+		if name != nil && *name != "" {
+			provider = *name
+		}
+		p.Providers[provider]++
+		p.Days[time.UnixMilli(at).Local().Format("2006-01-02")]++
+	}
+	return p, rows.Err()
+}
+
+// clean 只处理记录副本，不修改客户端输出或用量统计。
+func (s *session) clean(text string) string {
+	if s.scrub != nil {
+		return s.scrub(text)
+	}
+	return text
+}

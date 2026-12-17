@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { isMyGo } from "mygo-runtime";
   import {
+    ShieldCheck,
     Search,
     RefreshCw,
     Activity,
@@ -31,6 +32,8 @@
   import Choice from "$lib/providers/Choice.svelte";
   import { errorMessage } from "$lib/settings/sections";
   import Filter from "./Filter.svelte";
+  import * as Tabs from "$lib/components/ui/tabs";
+  import PrivacyStats from "./PrivacyStats.svelte";
   import Detail from "./Detail.svelte";
   import { elapsedClock } from "./elapsed-clock.svelte";
   import { rowMist } from "./row-mist";
@@ -264,10 +267,10 @@
       if (!document.hidden) void refresh();
     };
     document.addEventListener("visibilitychange", visible);
-    const unsubscribe = events.windowVisible.on(() => void refresh());
+    const unsubscribe = desktop ? events.windowVisible.on(() => void refresh()) : undefined;
 
     return () => {
-      unsubscribe();
+      unsubscribe?.();
       disposed = true;
       generation++;
       clearInterval(active);
@@ -277,9 +280,14 @@
   });
 </script>
 
-<div class="records-page list-page">
-  <PageHeader title="使用记录" description="请求明细 · 用量、估算费用与执行路径" />
-  <section class="records-surface list-surface" aria-label="请求记录">
+<Tabs.Root value="requests" class="records-page list-page">
+  <PageHeader title="使用记录" description="请求明细 · 用量、估算费用与执行路径">
+    {#snippet actions()}<Tabs.List aria-label="使用记录分类">
+      <Tabs.Trigger value="requests">请求记录</Tabs.Trigger>
+      <Tabs.Trigger value="privacy">脱敏统计</Tabs.Trigger>
+    </Tabs.List>{/snippet}
+  </PageHeader>
+  <Tabs.Content value="requests" class="records-surface list-surface" aria-label="请求记录">
   {#if !desktop}<Alert.Root variant="info"><Alert.Description>
       浏览器预览：请在 Vela 桌面应用中查询真实请求记录。
     </Alert.Description></Alert.Root>{/if}
@@ -505,14 +513,20 @@
         </nav>
       </div>
     </footer>
-  </section>
-</div>
+  </Tabs.Content>
+  <Tabs.Content value="privacy" class="workspace-content">
+    <PrivacyStats {desktop} onselect={(id)=>selected=id}/>
+  </Tabs.Content>
+</Tabs.Root>
 <!-- 参数紧随模型名且保持同一行；长名称省略，上游映射保留独立信息行。 -->
 {#snippet modelCell(row: RecordsRecord)}
   <div class="record-model-line" data-column-line>
     <Hint overflowOnly text={row.model || "未知模型"}>{#snippet children(hintProps4)}<strong {...hintProps4} class="record-model" data-column-text>{row.model || "未知模型"}</strong>{/snippet}</Hint>
     {#if row.effort}<Badge variant="parameter">{row.effort}</Badge>{/if}
     <TierBadge tier={row.tier} />
+    {#if row.privacy?.hits}
+      <Badge variant={row.privacy.blocked?"warning":"info"} aria-label={`隐私规则命中 ${row.privacy.hits} 处`}><ShieldCheck/>{row.privacy.hits}</Badge>
+    {/if}
   </div>
   <Hint overflowOnly text={`→ ${row.upstreamModel || "—"}`}>{#snippet children(hintProps5)}<small {...hintProps5} class="record-truncate" data-column-line data-column-text >→ {row.upstreamModel || "—"}</small>{/snippet}</Hint>
 {/snippet}

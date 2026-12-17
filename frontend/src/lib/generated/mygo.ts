@@ -197,6 +197,27 @@ export interface CleanupPreview {
   count: number;
 }
 
+/** Config 保存全局隐私策略和用户自定义规则。 */
+export interface Config {
+  /** Enabled 控制新请求是否执行保护。 */
+  enabled: boolean;
+  /** RestoreTools 允许向客户端工具参数写回原值。 */
+  restoreTools: boolean;
+  /** Secrets、Personal、Environment 分别启用凭据、个人及环境规则。 */
+  secrets: boolean;
+  personal: boolean;
+  environment: boolean;
+  /** IgnoreCase、WholeWord 控制词表的大小写与整词匹配。 */
+  ignoreCase: boolean;
+  wholeWord: boolean;
+  /** Words、Allow 是自定义词和完整值白名单。 */
+  words: string[];
+  allow: string[];
+  /** Actions 按类型覆盖默认动作，Rules 为自定义表达式。 */
+  actions: Record<string, string>;
+  rules: Rule[];
+}
+
 /** ConfigurationFile 是用户从系统对话框选中的加密文件；取消时两个字段均为空，不向页面暴露本机绝对路径。 */
 export interface ConfigurationFile {
   /** Name 为展示用文件名；Content 为有体积上限的加密 JSON，不包含明文认证信息。 */
@@ -543,6 +564,43 @@ export interface Pricing {
   images: ImagePrice[];
   /** Videos 按分辨率给出的每秒价。 */
   videos: VideoPrice[];
+}
+
+/** PrivacyPage 按命中规则的逻辑请求汇总，重试不重复计数。 */
+export interface PrivacyPage {
+  /** Requests、Blocked、Total 为替换、拦截和两者合计的请求数。 */
+  requests: number;
+  blocked: number;
+  total: number;
+  /** Hits、Micros 为命中总次数和累计脱敏微秒数。 */
+  hits: number;
+  micros: number;
+  /** Kinds 计位置，Providers 与 Days 分别按最终供应商及本机日期计请求。 */
+  kinds: Record<string, number>;
+  providers: Record<string, number>;
+  days: Record<string, number>;
+  /** Rows 每页最多返回二十条，不读取正文。 */
+  rows: RecordsRecord[];
+}
+
+/** PrivacyPreview 仅供当前窗口展示。 */
+export interface PrivacyPreview {
+  /** Text、Summary 为替换后的文本和命中统计。 */
+  text: string;
+  summary: PrivacySummary;
+}
+
+/** PrivacySummary 是一轮逻辑请求的隐私统计，不包含原值。 */
+export interface PrivacySummary {
+  /** Hits、Distinct、Unresolved 分别统计命中位置、不同值和未还原引用。 */
+  hits: number;
+  distinct: number;
+  unresolved: number;
+  /** Blocked 标识规则拦截，Micros 为请求脱敏微秒数。 */
+  blocked: boolean;
+  micros: number;
+  /** Kinds 按类型统计命中位置。 */
+  kinds: Record<string, number>;
 }
 
 /** Provider 是一个上游供应商（中转站）的本地配置。 */
@@ -897,6 +955,8 @@ export interface Rate {
 
 /** Record 是单个逻辑请求事实；名字快照与价格不随资源改名或删除变化。 */
 export interface RecordsRecord {
+  /** Privacy 仅保留统计，旧记录无此字段。 */
+  privacy?: PrivacySummary;
   /** Method、Path 为客户端请求入口快照；历史空值不推测为某个固定端点。 */
   method: string;
   path: string;
@@ -1023,6 +1083,14 @@ export interface Result {
   responseBody: string;
   /** Attempts 保留实际顺序及首个成功后未使用的组合。 */
   attempts: ModeltestAttempt[];
+}
+
+/** Rule 定义用户表达式及其命中动作。 */
+export interface Rule {
+  /** Name、Pattern、Action 分别为类型标识、表达式与处理方式。 */
+  name: string;
+  pattern: string;
+  action: string;
 }
 
 /** RuntimeInfo 是前端可读取的运行信息投影。 */
@@ -1324,6 +1392,10 @@ export const VelaService = {
   cleanupRequestRecords(before: number): Promise<number> {
     return call("VelaService.CleanupRequestRecords", before);
   },
+  /** ClearPrivacy 清空历史映射，正在执行的请求保留自己的快照。 */
+  clearPrivacy(): Promise<void> {
+    return call("VelaService.ClearPrivacy");
+  },
   /** CopyAccessKey 将访问密钥直接写入系统剪贴板，密钥不经过页面。 */
   copyAccessKey(): Promise<void> {
     return call("VelaService.CopyAccessKey");
@@ -1435,6 +1507,10 @@ export const VelaService = {
   previewConfiguration(content: string, password: string): Promise<ConfigurationPreview> {
     return call("VelaService.PreviewConfiguration", content, password);
   },
+  /** PreviewPrivacy 以独立临时密钥测试草稿，不影响运行中的会话。 */
+  previewPrivacy(c: Config, text: string): Promise<PrivacyPreview> {
+    return call("VelaService.PreviewPrivacy", c, text);
+  },
   /** PreviewRequestCleanup 预览已结束请求清理数量与固定截止时刻。 */
   previewRequestCleanup(days: number): Promise<CleanupPreview> {
     return call("VelaService.PreviewRequestCleanup", days);
@@ -1442,6 +1518,14 @@ export const VelaService = {
   /** PreviewRequestDetailsCleanup 预览独立正文清理。 */
   previewRequestDetailsCleanup(days: number): Promise<CleanupPreview> {
     return call("VelaService.PreviewRequestDetailsCleanup", days);
+  },
+  /** PrivacyConfig 返回当前规则，不公开专用密钥和映射。 */
+  privacyConfig(): Promise<Config> {
+    return call("VelaService.PrivacyConfig");
+  },
+  /** PrivacyStats 统计本机日期区间内命中规则的逻辑请求。 */
+  privacyStats(from: number, to: number, page: number): Promise<PrivacyPage> {
+    return call("VelaService.PrivacyStats", from, to, page);
   },
   /** ProviderAccount 只读取本地账户配置与结果，不访问上游。 */
   providerAccount(providerID: string): Promise<ProviderAccount> {
@@ -1558,6 +1642,10 @@ export const VelaService = {
   /** SaveGlobalProxy 保存全局代理，目录读取立即遵循此配置。 */
   saveGlobalProxy(p: Proxy): Promise<void> {
     return call("VelaService.SaveGlobalProxy", p);
+  },
+  /** SavePrivacy 保存规则，下一次请求生效。 */
+  savePrivacy(c: Config): Promise<void> {
+    return call("VelaService.SavePrivacy", c);
   },
   /** SaveProviderAccount 只保存账户；可采用当前草稿已验证的余额，不触发上游查询。 */
   saveProviderAccount(providerID: string, draft: ProviderAccountDraft): Promise<ProviderAccount> {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/CodeZen-Lizhi/vela/internal/privacy"
 	"log"
 	"net/http"
 	"os"
@@ -172,6 +173,11 @@ func startApplication(dataDir string, isolated bool) error {
 		return fmt.Errorf("初始化请求执行: %w", err)
 	}
 	defer execution.Close()
+	protection, err := privacy.Load(secrets)
+	if err != nil {
+		return fmt.Errorf("读取隐私保护设置: %w", err)
+	}
+	execution.Executor.Privacy = protection
 	execution.Executor.Runtime.SetHealthChanged(func(keyID string) {
 		if err := providerKeyHealthChanged.Broadcast(keyID); err != nil {
 			log.Printf("推送 Key 健康变化失败: %v", err)
@@ -294,6 +300,7 @@ func startApplication(dataDir string, isolated bool) error {
 		Verification: verifier,
 		ModelTests:   modelTests,
 		Credentials:  secrets,
+		Privacy:      protection,
 		ApplyGeneral: applyGeneral,
 		ApplyGateway: applyGateway,
 	})

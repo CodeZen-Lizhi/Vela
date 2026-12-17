@@ -13,6 +13,7 @@
   import AccountSettings from "./AccountSettings.svelte";
   import NetworkSettings from "./NetworkSettings.svelte";
   import AttentionSettings from "./AttentionSettings.svelte";
+  import PrivacySettings from "./PrivacySettings.svelte";
   import RecordsSettings from "./RecordsSettings.svelte";
 
   /** 设置页一次读取已保存设置；各分类保持挂载，切换分类不丢草稿。 */
@@ -110,6 +111,9 @@
     </div>
     <div hidden={section !== "attention"}>
       <AttentionSettings bind:saved={snapshot.attention} {desktop} {notify} />
+    </div>
+    <div hidden={section !== "privacy"} class="grid gap-5">
+      <PrivacySettings {desktop} {notify} active={section === "privacy"}/>
     </div>
     <div hidden={section !== "records"} class="grid gap-5">
       <ConfigTransfer />

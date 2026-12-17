@@ -120,7 +120,7 @@ func AttemptResult(ctx context.Context, cause error) error {
 	}
 	attempt := &run.record.Attempts[scope.number-1]
 	if cause != nil {
-		attempt.Error = sanitize(cause.Error(), run.secrets)
+		attempt.Error = run.clean(sanitize(cause.Error(), run.secrets))
 	}
 	if attempt.ImageProgress != nil {
 		if cause != nil || attempt.Error != "" || attempt.Status >= 400 {
@@ -206,7 +206,7 @@ func (s *session) saveClient(ctx context.Context) error {
 			return err
 		}
 	}
-	p.ResponseBody = sanitize(s.clientOutput.raw.String(), s.secrets)
+	p.ResponseBody = s.clean(sanitize(s.clientOutput.raw.String(), s.secrets))
 	if s.clientOutput.omitted && s.clientOutput.raw.Len() == 0 {
 		p.ResponseBody = omittedResponseBody
 		if p.BodyState != "truncated" {

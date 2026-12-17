@@ -54,6 +54,8 @@ type Store struct {
 
 // session 是一个逻辑请求的内存事实，HTTP 包装器在真实出站处附加尝试。
 type session struct {
+	// scrub 仅对开启隐私保护的请求生效。
+	scrub func(string) string
 	// mu 保护并发读写；store、record、secrets 仅存活于请求生命周期。
 	mu      sync.Mutex
 	store   *Store
@@ -243,7 +245,7 @@ func (s *Store) Begin(ctx context.Context, in Input) (context.Context, func(erro
 	} else if len(in.Body) > captureLimit {
 		client.BodyState = "truncated"
 	}
-	run := &session{store: s, record: r, secrets: headerSecrets(in.Headers), resourceQuery: in.ResourceQuery, payloads: make(map[int]Payload)}
+	run := &session{scrub: in.Scrub, store: s, record: r, secrets: headerSecrets(in.Headers), resourceQuery: in.ResourceQuery, payloads: make(map[int]Payload)}
 	if err = run.putPayload(ctx, 0, client); err != nil {
 		return ctx, nil, err
 	}
@@ -342,7 +344,7 @@ func (s *session) finish(cause error) error {
 	r.State = "success"
 	if cause != nil {
 		r.State = "failed"
-		r.Error = sanitize(cause.Error(), s.secrets)
+		r.Error = s.clean(sanitize(cause.Error(), s.secrets))
 	}
 	if len(r.Attempts) == 0 {
 		r.State = "local"

@@ -3,12 +3,15 @@ package records
 
 import (
 	"github.com/CodeZen-Lizhi/vela/internal/models"
+	"github.com/CodeZen-Lizhi/vela/internal/privacy"
 	"net/http"
 	"time"
 )
 
 // Input 是执行入口提供的请求身份，不能从前端任意创建历史记录。
 type Input struct {
+	// Scrub 在记录侧独立清理响应与诊断文本。
+	Scrub func(string) string
 	// Method、Path 为入口实际动作及无认证查询参数的路径；空值表示旧调用方未采集。
 	Method string
 	Path   string
@@ -132,6 +135,8 @@ type Payload struct {
 
 // Record 是单个逻辑请求事实；名字快照与价格不随资源改名或删除变化。
 type Record struct {
+	// Privacy 仅保留统计，旧记录无此字段。
+	Privacy *privacy.PrivacySummary `json:"privacy,omitempty"`
 	// Method、Path 为客户端请求入口快照；历史空值不推测为某个固定端点。
 	Method string `json:"method"`
 	Path   string `json:"path"`

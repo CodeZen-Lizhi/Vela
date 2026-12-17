@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"github.com/CodeZen-Lizhi/vela/internal/privacy"
 	"runtime"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 
 // VelaService 提供运行信息、模型管理、供应商管理、调度策略和全局设置操作，由 MyGo 生成 TypeScript 客户端。
 type VelaService struct {
+	// privacy 与网关共用本机生效策略。
+	privacy *privacy.Settings
 	// refresh 保存桌面后台本地查询结果。
 	refresh localRefresh
 	// updates 管理主动检查、下载及用户确认重启，生命周期由宿主持有。
@@ -50,6 +53,8 @@ type VelaService struct {
 
 // Options 汇集桌面入口交给应用服务的依赖；生成绑定时只需要版本。
 type Options struct {
+	// Privacy 由桌面宿主加载。
+	Privacy *privacy.Settings
 	// Updates 是宿主创建的应用更新管理器，生成绑定时可为空。
 	Updates *updates.Manager
 	// Records 是实际执行入口共用的请求记录模块。
@@ -97,6 +102,7 @@ type RuntimeInfo struct {
 // NewVelaService 创建应用服务并接收入口已打开的模块。
 func NewVelaService(o Options) *VelaService {
 	return &VelaService{
+		privacy:      o.Privacy,
 		updates:      o.Updates,
 		records:      o.Records,
 		startedAt:    time.Now(),

@@ -4,6 +4,7 @@ export const settingsSections = [
   { id: "connection", name: "网关与网络" },
   { id: "refresh", name: "刷新与同步" },
   { id: "attention", name: "提醒" },
+  { id: "privacy", name: "隐私保护" },
   { id: "records", name: "数据管理" },
 ] as const;
 

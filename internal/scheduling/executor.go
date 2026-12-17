@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/CodeZen-Lizhi/vela/internal/privacy"
 	"github.com/CodeZen-Lizhi/vela/internal/records"
 	"github.com/coder/websocket"
 	"io"
@@ -100,6 +101,8 @@ type ExecutionResult struct {
 
 // Executor 组合已保存策略、配置复核、运行准入和真实传输，供 HTTP/桌面宿主外的网关复用。
 type Executor struct {
+	// Privacy 为对话请求提供本机保护策略。
+	Privacy *privacy.Settings
 	// Records 接入真实请求记录；独立调度单元可不配置。
 	Records *records.Store
 	// Policies、Runtime、Source、Runner 由应用入口各创建一次，不允许请求间复制运行状态。
@@ -150,9 +153,17 @@ func (e *Executor) ResetHealth(ctx context.Context, keyID, version string) error
 // Execute 按一次配置快照完成选路、有限重试和故障转移；流式空闲由实际读取判断，写出结果后绝不重放。
 func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Writer) (result ExecutionResult, executionErr error) {
 	var finish func(error) error
+	var restore *privacy.Writer
+	var turn *privacy.Turn
 	defer func() {
 		if req.Finalize != nil {
 			req.Finalize(w, result, executionErr)
+		}
+		if restore != nil {
+			executionErr = errors.Join(executionErr, restore.Finish())
+		}
+		if turn != nil {
+			records.NotePrivacy(ctx, turn.Summary())
 		}
 		if finish != nil {
 			executionErr = errors.Join(executionErr, finish(executionErr))
@@ -161,18 +172,35 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 	if req.Type == "" {
 		req.Type = "chat"
 	}
+	if req.Request.Session == "" {
+		req.Request.Session = SessionFromRequest(req.Request.Protocol, req.Headers, req.Body)
+	}
+	turn, protectErr := e.protectChat(&req)
+	if protectErr != nil && turn == nil {
+		result.Result.Status = http.StatusServiceUnavailable
+		return result, protectErr
+	}
 	if e.Records != nil && !records.HasSession(ctx) {
 		var err error
 		method := req.Method
 		if method == "" {
 			method = http.MethodPost
 		}
-		ctx, finish, err = e.Records.Begin(ctx, records.Input{Method: method, Path: req.Path, ModelID: req.Request.Model, Protocol: req.Request.Protocol, Type: req.Type, Source: "business", Stream: req.Stream, Transport: requestTransport(req), Body: req.Body, Headers: req.Headers, ResourceQuery: (req.Method == http.MethodGet || req.Method == http.MethodDelete) && (req.Type == "video" || req.Type == "files" || req.Type == "interactions")})
+		ctx, finish, err = e.Records.Begin(ctx, records.Input{Scrub: turn.Diagnostic(), Method: method, Path: req.Path, ModelID: req.Request.Model, Protocol: req.Request.Protocol, Type: req.Type, Source: "business", Stream: req.Stream, Transport: requestTransport(req), Body: req.Body, Headers: req.Headers, ResourceQuery: (req.Method == http.MethodGet || req.Method == http.MethodDelete) && (req.Type == "video" || req.Type == "files" || req.Type == "interactions")})
 		if err != nil {
 			return result, err
 		}
 	}
+	if turn != nil && protectErr == nil {
+		// 记录器在还原器外侧，采集的始终是上游代号。
+		restore = turn.Writer(w, req.Stream)
+		w = restore
+	}
 	w = records.Writer(ctx, w)
+	if protectErr != nil {
+		result.Result.Status = http.StatusBadRequest
+		return result, protectErr
+	}
 	if e.Policies == nil || e.Runtime == nil || e.Source == nil || e.Runner == nil {
 		return result, errors.New("调度执行依赖尚未初始化")
 	}
@@ -193,9 +221,6 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 			return result, ErrContinuation
 		}
 		req.PreviousResponseID = id
-	}
-	if req.Request.Session == "" {
-		req.Request.Session = SessionFromRequest(req.Request.Protocol, req.Headers, req.Body)
 	}
 	policy, err := e.Policies.Policy(ctx)
 	if err != nil {
