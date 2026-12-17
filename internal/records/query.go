@@ -226,6 +226,7 @@ func (s *Store) Get(ctx context.Context, id string) (Record, error) {
 		if s.archive != nil {
 			if saved, ok := bodies[number]; ok {
 				p.RequestBody, p.ResponseBody, p.BodyState = saved.RequestBody, saved.ResponseBody, saved.BodyState
+				p.PrivacyComparison = saved.PrivacyComparison
 			} else if p.BodyState == "archived" {
 				p.BodyState = "cleared"
 				if expired {
@@ -238,6 +239,7 @@ func (s *Store) Get(ctx context.Context, id string) (Record, error) {
 		} else if r.EndedAt > 0 && r.EndedAt <= retentionDeadline(s, 7) {
 			p.RequestBody = ""
 			p.ResponseBody = ""
+			p.PrivacyComparison = nil
 			p.BodyState = "expired"
 		}
 		if number == 0 {

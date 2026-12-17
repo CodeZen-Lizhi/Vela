@@ -34,6 +34,10 @@ func (s *VelaService) RequestRecord(ctx context.Context, id string) (records.Rec
 	if err != nil {
 		return r, err
 	}
+	// 请求详情不携带脱敏消息对照，独立脱敏记录页才按需读取。
+	if r.Client != nil {
+		r.Client.PrivacyComparison = nil
+	}
 	if s.providers != nil && r.ProviderID != "" {
 		names, readErr := s.providers.KeyNames(ctx, r.ProviderID, r.KeyID)
 		if readErr != nil {

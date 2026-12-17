@@ -121,6 +121,56 @@ func TestProtocolStreams(t *testing.T) {
 	}
 }
 
+// TestRequestComparisons 验证正文对照只保存角色、遮蔽前文和代号，可按当前会话还原原值。
+func TestRequestComparisons(t *testing.T) {
+	e := testRulesEngine(t, Config{Enabled: true, Secrets: true, Words: []string{"AcmePrivate"}})
+	turn := e.Begin("dialog")
+	raw := `{"messages":[{"role":"system","content":"规则 AcmePrivate"},{"role":"user","content":[{"type":"text","text":"请处理 AcmePrivate"}]},{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"password\":\"secret-value-123\"}"}}]}]}`
+	body, err := turn.Request([]byte(raw))
+	if err != nil || !json.Valid(body) || bytes.Contains(body, []byte("AcmePrivate")) || bytes.Contains(body, []byte("secret-value-123")) {
+		t.Fatal(string(body), err)
+	}
+	set := turn.Comparisons()
+	if set == nil || len(set.Items) != 3 || set.Truncated {
+		t.Fatalf("对照数量错误: %+v", set)
+	}
+	want := []struct{ role, label, field string }{
+		{"system", "系统消息 1", "正文"},
+		{"user", "用户消息 1", "正文"},
+		{"assistant", "助手消息 1", "工具调用参数"},
+	}
+	for i, expected := range want {
+		item := set.Items[i]
+		if item.Role != expected.role || item.Label != expected.label || item.Field != expected.field {
+			t.Fatalf("第 %d 条对照位置错误: %+v", i+1, item)
+		}
+	}
+	stored, _ := json.Marshal(set)
+	for _, secret := range []string{"AcmePrivate", "secret-value-123"} {
+		if strings.Contains(string(stored), secret) {
+			t.Fatalf("安全对照包含原值 %q: %s", secret, stored)
+		}
+	}
+	rewritten := 0
+	for _, item := range set.Items {
+		for _, part := range item.Parts {
+			if part.Kind == "" {
+				continue
+			}
+			rewritten++
+			if part.Masked != "***" || !aliasRE.MatchString(part.Alias) {
+				t.Fatalf("替换片段格式错误: %+v", part)
+			}
+			if _, ok := e.Reveal(part.Alias); !ok {
+				t.Fatalf("当前会话无法还原: %+v", part)
+			}
+		}
+	}
+	if rewritten != 3 {
+		t.Fatalf("替换片段数: %d", rewritten)
+	}
+}
+
 // TestEarlierMention 同轮较早消息中没有字段名的原值也需要保护。
 func TestEarlierMention(t *testing.T) {
 	turn := protocolTurn(t, false)

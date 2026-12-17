@@ -32,6 +32,8 @@ type Input struct {
 	// Body 与 Headers 是客户端原始内容，仅以脱敏快照保留。
 	Body    []byte
 	Headers http.Header
+	// PrivacyComparison 是入口脱敏得到的消息对照，仅含遮蔽前文和代号。
+	PrivacyComparison *privacy.ComparisonSet
 }
 
 // Target 是实际出站候选及请求开始时的倍率，不包含凭据。
@@ -131,6 +133,8 @@ type Payload struct {
 	ResponseBody string `json:"responseBody"`
 	// BodyState 为 available、expired、unavailable 或 truncated。
 	BodyState string `json:"bodyState"`
+	// PrivacyComparison 保存消息遮蔽前文和实际代号，不保存原值，随正文一起清理。
+	PrivacyComparison *privacy.ComparisonSet `json:"privacyComparison,omitempty"`
 }
 
 // Record 是单个逻辑请求事实；名字快照与价格不随资源改名或删除变化。

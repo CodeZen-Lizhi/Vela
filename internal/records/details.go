@@ -151,7 +151,7 @@ func retentionDays(ctx context.Context, db *sql.DB, name string, fallback int) (
 func (s *session) putPayload(ctx context.Context, number int, payload Payload) error {
 	if s.store.archive != nil {
 		s.payloads[number] = payload
-		payload.RequestBody, payload.ResponseBody = "", ""
+		payload.RequestBody, payload.ResponseBody, payload.PrivacyComparison = "", "", nil
 		payload.BodyState = "unavailable"
 	}
 	return s.store.putPayload(ctx, s.record.ID, number, payload)

@@ -6,7 +6,6 @@
   import { onMount } from "svelte";
   import { isMyGo } from "mygo-runtime";
   import {
-    ShieldCheck,
     Search,
     RefreshCw,
     Activity,
@@ -514,9 +513,6 @@
     <Hint overflowOnly text={row.model || "未知模型"}>{#snippet children(hintProps4)}<strong {...hintProps4} class="record-model" data-column-text>{row.model || "未知模型"}</strong>{/snippet}</Hint>
     {#if row.effort}<Badge variant="parameter">{row.effort}</Badge>{/if}
     <TierBadge tier={row.tier} />
-    {#if row.privacy?.hits}
-      <Badge variant={row.privacy.blocked?"warning":"info"} aria-label={`隐私规则命中 ${row.privacy.hits} 处`}><ShieldCheck/>{row.privacy.hits}</Badge>
-    {/if}
   </div>
   <Hint overflowOnly text={`→ ${row.upstreamModel || "—"}`}>{#snippet children(hintProps5)}<small {...hintProps5} class="record-truncate" data-column-line data-column-text >→ {row.upstreamModel || "—"}</small>{/snippet}</Hint>
 {/snippet}

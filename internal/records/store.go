@@ -239,7 +239,7 @@ func (s *Store) Begin(ctx context.Context, in Input) (context.Context, func(erro
 	if err = s.save(ctx, r, false); err != nil {
 		return ctx, nil, err
 	}
-	client := Payload{RequestHeaders: safeHeaders(in.Headers), RequestBody: sanitize(string(in.Body), headerSecrets(in.Headers)), BodyState: "available"}
+	client := Payload{RequestHeaders: safeHeaders(in.Headers), RequestBody: sanitize(string(in.Body), headerSecrets(in.Headers)), BodyState: "available", PrivacyComparison: in.PrivacyComparison}
 	if len(in.Body) == 0 {
 		client.BodyState = "unavailable"
 	} else if len(in.Body) > captureLimit {
@@ -459,7 +459,7 @@ func (s *Store) Expire(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	if s.archive == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE request_payloads SET document=json_set(document,'$.requestBody','','$.responseBody','','$.bodyState','expired') WHERE request_id IN(SELECT id FROM request_records WHERE ended_at>0 AND ended_at<=?)`, now.Add(-7*24*time.Hour).UnixMilli())
+		_, err = tx.ExecContext(ctx, `UPDATE request_payloads SET document=json_remove(json_set(document,'$.requestBody','','$.responseBody','','$.bodyState','expired'),'$.privacyComparison') WHERE request_id IN(SELECT id FROM request_records WHERE ended_at>0 AND ended_at<=?)`, now.Add(-7*24*time.Hour).UnixMilli())
 		if err != nil {
 			return err
 		}

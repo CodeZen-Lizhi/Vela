@@ -45,3 +45,29 @@ type PrivacySummary struct {
 
 // Summary 为引擎内部使用的统计类型别名。
 type Summary = PrivacySummary
+
+// Comparison 表示请求正文中一段发生替换的文本对照，不保存未遮蔽原值。
+type Comparison struct {
+	// Role、Label、Field 分别标识消息角色、可读消息顺序和该段所属字段。
+	Role  string `json:"role"`
+	Label string `json:"label"`
+	Field string `json:"field"`
+	// Parts 按前后顺序保存普通上下文、星号遮蔽片段和实际发送代号。
+	Parts []ComparisonPart `json:"parts"`
+}
+
+// ComparisonPart 是消息对照中的一个片段，普通文本与替换片段二选一。
+type ComparisonPart struct {
+	// Text 是未命中的普通上下文；Kind、Masked、Alias 只用于发生替换的位置。
+	Text   string `json:"text,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Masked string `json:"masked,omitempty"`
+	Alias  string `json:"alias,omitempty"`
+}
+
+// ComparisonSet 是一笔逻辑请求的正文对照快照；原值仍只存在于会话映射中。
+type ComparisonSet struct {
+	// Items 按正文出现顺序保存发生替换的字段；Truncated 表示超过大小或条数上限。
+	Items     []Comparison `json:"items"`
+	Truncated bool         `json:"truncated,omitempty"`
+}

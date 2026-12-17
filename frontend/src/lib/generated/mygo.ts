@@ -197,6 +197,32 @@ export interface CleanupPreview {
   count: number;
 }
 
+/** Comparison 表示请求正文中一段发生替换的文本对照，不保存未遮蔽原值。 */
+export interface Comparison {
+  /** Role、Label、Field 分别标识消息角色、可读消息顺序和该段所属字段。 */
+  role: string;
+  label: string;
+  field: string;
+  /** Parts 按前后顺序保存普通上下文、星号遮蔽片段和实际发送代号。 */
+  parts: ComparisonPart[];
+}
+
+/** ComparisonPart 是消息对照中的一个片段，普通文本与替换片段二选一。 */
+export interface ComparisonPart {
+  /** Text 是未命中的普通上下文；Kind、Masked、Alias 只用于发生替换的位置。 */
+  text?: string;
+  kind?: string;
+  masked?: string;
+  alias?: string;
+}
+
+/** ComparisonSet 是一笔逻辑请求的正文对照快照；原值仍只存在于会话映射中。 */
+export interface ComparisonSet {
+  /** Items 按正文出现顺序保存发生替换的字段；Truncated 表示超过大小或条数上限。 */
+  items: Comparison[];
+  truncated?: boolean;
+}
+
 /** Config 保存全局隐私策略和用户自定义规则。 */
 export interface Config {
   /** Enabled 控制新请求是否执行保护。 */
@@ -536,6 +562,8 @@ export interface Payload {
   responseBody: string;
   /** BodyState 为 available、expired、unavailable 或 truncated。 */
   bodyState: string;
+  /** PrivacyComparison 保存消息遮蔽前文和实际代号，不保存原值，随正文一起清理。 */
+  privacyComparison?: ComparisonSet;
 }
 
 /** PreferredKey 是供应商列表展示的首选 Key：可调用 Key 中优先级数值最小的一把，优先级相同时取先创建的。 */
@@ -590,6 +618,15 @@ export interface PrivacyPreview {
   summary: PrivacySummary;
 }
 
+/** PrivacyReveal 是用户主动显示一条消息对照时返回的原值结果。 */
+export interface PrivacyReveal {
+  /** Values 按该条对照中替换片段出现顺序对齐，原值已清理的位置为空串。 */
+  values: string[];
+  /** Available、Missing 分别为当前仍可还原和已随会话清理的片段数。 */
+  available: number;
+  missing: number;
+}
+
 /** PrivacySummary 是一轮逻辑请求的隐私统计，不包含原值。 */
 export interface PrivacySummary {
   /** Hits、Distinct、Unresolved 分别统计命中位置、不同值和未还原引用。 */
@@ -601,6 +638,16 @@ export interface PrivacySummary {
   micros: number;
   /** Kinds 按类型统计命中位置。 */
   kinds: Record<string, number>;
+}
+
+/** PrivacyTrace 是一笔脱敏记录的正文对照读取结果，不携带敏感原值。 */
+export interface PrivacyTrace {
+  /** ID 为请求稳定身份；State 为 available、none、expired 或 unavailable。 */
+  id: string;
+  state: string;
+  /** Comparisons 按请求出现顺序保存遮蔽前文和实际代号；Truncated 表示快照被截断。 */
+  comparisons: Comparison[];
+  truncated?: boolean;
 }
 
 /** Provider 是一个上游供应商（中转站）的本地配置。 */
@@ -1527,6 +1574,10 @@ export const VelaService = {
   privacyStats(from: number, to: number, page: number): Promise<PrivacyPage> {
     return call("VelaService.PrivacyStats", from, to, page);
   },
+  /** PrivacyTrace 读取指定脱敏记录的正文消息对照，正文保留期满或未采集时返回状态。 */
+  privacyTrace(id: string): Promise<PrivacyTrace> {
+    return call("VelaService.PrivacyTrace", id);
+  },
   /** ProviderAccount 只读取本地账户配置与结果，不访问上游。 */
   providerAccount(providerID: string): Promise<ProviderAccount> {
     return call("VelaService.ProviderAccount", providerID);
@@ -1610,6 +1661,10 @@ export const VelaService = {
   /** RevealAccessKey 在用户主动查看时返回访问密钥。 */
   revealAccessKey(): Promise<string> {
     return call("VelaService.RevealAccessKey");
+  },
+  /** RevealPrivacyComparison 仅在用户点开对照时解析本机仍在内存中的代号，不写回记录。 */
+  revealPrivacyComparison(id: string, index: number): Promise<PrivacyReveal> {
+    return call("VelaService.RevealPrivacyComparison", id, index);
   },
   /** RunProviderModelTest 按用户选择执行真实联通诊断并保存脱敏结果，真实上游可能产生消耗。 */
   runProviderModelTest(request: Request): Promise<Result> {

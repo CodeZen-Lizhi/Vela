@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -22,14 +23,22 @@ func (t *Turn) Request(body []byte) ([]byte, error) {
 	if !decodeDocument(body, &doc) || doc == nil {
 		return nil, errors.New("脱敏请求必须是 JSON 对象")
 	}
+	t.captures = nil
+	t.comparison = nil
+	t.capturing = true
+	defer func() {
+		t.capturing = false
+		t.captures = nil
+	}()
 	before := len(t.aliases)
-	if !t.maskDocument(doc, ordinary) {
+	if !t.maskDocument(doc, ordinary, nil) {
 		return body, nil
 	}
 	// 后面的配置块可能首次标明前面消息引用的是密码。只在新增映射时补查较早文本。
 	if len(t.aliases) > before {
-		t.maskDocument(doc, ordinary)
+		t.maskDocument(doc, ordinary, nil)
 	}
+	t.comparison = buildComparisons(doc, t.captures)
 	return json.Marshal(doc)
 }
 
@@ -56,18 +65,19 @@ func opaqueBlock(m map[string]any) bool {
 }
 
 // maskDocument 仅在工具载荷内允许同名协议字段成为可替换的业务值。
-func (t *Turn) maskDocument(v any, mode fieldMode) bool {
+func (t *Turn) maskDocument(v any, mode fieldMode, path []string) bool {
 	changed := false
 	switch m := v.(type) {
 	case []any:
 		for i, item := range m {
+			child := appendPath(path, strconv.Itoa(i))
 			if s, ok := item.(string); ok && mode != definition {
-				masked := t.Mask(s)
+				masked := t.maskField("", s, child)
 				if s != masked {
 					m[i] = masked
 					changed = true
 				}
-			} else if t.maskDocument(item, mode) {
+			} else if t.maskDocument(item, mode, child) {
 				changed = true
 			}
 		}
@@ -105,9 +115,10 @@ func (t *Turn) maskDocument(v any, mode fieldMode) bool {
 					}
 				}
 			}
+			child := appendPath(path, key)
 			s, ok := item.(string)
 			if !ok {
-				if t.maskDocument(item, next) {
+				if t.maskDocument(item, next, child) {
 					changed = true
 				}
 				continue
@@ -115,7 +126,7 @@ func (t *Turn) maskDocument(v any, mode fieldMode) bool {
 			if next == definition && key != "description" || strings.HasPrefix(s, "data:") && strings.Contains(s, ";base64,") {
 				continue
 			}
-			masked := t.maskString(key, s, mode)
+			masked := t.maskString(key, s, mode, child)
 			if masked != s {
 				m[key] = masked
 				changed = true
@@ -126,13 +137,13 @@ func (t *Turn) maskDocument(v any, mode fieldMode) bool {
 }
 
 // maskString 对字符串包裹的 JSON 参数先解码再脱敏，避免破坏反斜杠和引号。
-func (t *Turn) maskString(key, s string, mode fieldMode) string {
+func (t *Turn) maskString(key, s string, mode fieldMode, path []string) string {
 	if mode == ordinary && (key == "arguments" || key == "output" || key == "content" || key == "input") {
 		trimmed := strings.TrimSpace(s)
 		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 			var nested any
 			if decodeDocument([]byte(trimmed), &nested) {
-				if !t.maskDocument(nested, toolValue) {
+				if !t.maskDocument(nested, toolValue, appendPath(path, "$json")) {
 					return s
 				}
 				// nested 只含已解析过的 JSON 标量、容器及替换后的字符串。
@@ -141,5 +152,5 @@ func (t *Turn) maskString(key, s string, mode fieldMode) string {
 			}
 		}
 	}
-	return t.MaskField(key, s)
+	return t.maskField(key, s, path)
 }

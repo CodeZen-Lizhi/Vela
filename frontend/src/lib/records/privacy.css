@@ -1,0 +1,775 @@
+/* 脱敏记录页仅组织列表、消息对照和状态布局，控件外观沿用共享主题。 */
+.privacy-page {
+  gap: 20px;
+}
+
+.privacy-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.privacy-empty-surface {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.privacy-surface {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.privacy-summary-band {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  min-height: 48px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--primary) 6%, var(--card)),
+    var(--card)
+  );
+}
+
+.privacy-summary-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--card));
+  color: var(--primary);
+}
+
+.privacy-summary-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.privacy-summary-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 14px;
+  min-width: 0;
+  margin: 0;
+  color: color-mix(in srgb, var(--foreground) 86%, var(--muted-foreground));
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.privacy-summary-copy strong {
+  color: var(--foreground);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.privacy-summary-extra {
+  color: var(--muted-foreground);
+}
+
+.privacy-table {
+  --table-head-inset: 12px;
+  width: 100%;
+  min-width: 600px;
+  table-layout: fixed;
+}
+
+.privacy-col-time {
+  width: 94px;
+}
+
+.privacy-col-result {
+  width: 84px;
+}
+
+.privacy-col-model {
+  width: 166px;
+}
+
+.privacy-col-provider {
+  width: 112px;
+}
+
+.privacy-col-kinds {
+  width: auto;
+}
+
+.privacy-col-hits {
+  width: 74px;
+}
+
+.privacy-col-toggle {
+  width: 46px;
+}
+
+.privacy-table td {
+  padding: 11px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.privacy-hits-head,
+.privacy-count-cell {
+  text-align: right !important;
+}
+
+.privacy-toggle-head,
+.privacy-toggle-cell {
+  padding-inline: 4px !important;
+  text-align: center !important;
+}
+
+.privacy-record-row {
+  cursor: pointer;
+}
+
+.privacy-table tr.privacy-row-open,
+.privacy-table tr.privacy-row-open:hover {
+  background: color-mix(in srgb, var(--primary) 3%, var(--card));
+}
+
+.privacy-time-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.privacy-time-cell strong {
+  color: var(--foreground);
+  font-size: 12.5px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.privacy-time-cell small {
+  margin-top: 3px;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+}
+
+.privacy-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: color-mix(in srgb, var(--foreground) 84%, var(--muted-foreground));
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.privacy-status-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--positive);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--positive) 13%, transparent);
+}
+
+.privacy-result-blocked .privacy-status-dot {
+  background: var(--destructive);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--destructive) 12%, transparent);
+}
+
+.privacy-model-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.privacy-model-cell strong,
+.privacy-model-cell small,
+.privacy-provider-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.privacy-model-cell strong {
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.privacy-model-cell small {
+  margin-top: 3px;
+  color: var(--muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.privacy-provider-name {
+  display: -webkit-box;
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
+  font-size: 12px;
+  font-weight: 540;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.privacy-kinds-copy {
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.privacy-kind-item strong,
+.privacy-count-cell strong {
+  color: var(--foreground);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.privacy-kind-separator {
+  margin-inline: 5px;
+  color: var(--muted-foreground);
+}
+
+.privacy-kinds-more {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+}
+
+.privacy-count-cell {
+  white-space: nowrap !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.privacy-count-cell strong {
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+
+.privacy-count-cell small {
+  margin-left: 2px;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+}
+
+.privacy-count-dash {
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+.privacy-chevron {
+  transition:
+    transform 160ms ease,
+    color 160ms ease;
+}
+
+.privacy-chevron-open {
+  color: var(--primary);
+  transform: rotate(180deg);
+}
+
+.privacy-table tr.privacy-detail-row:hover {
+  background: transparent;
+}
+
+.privacy-detail-cell {
+  padding: 0 12px 14px !important;
+  white-space: normal !important;
+}
+
+.privacy-empty-wrap {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  padding: 24px;
+}
+
+.privacy-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.privacy-pagination {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.privacy-page-count {
+  min-width: 52px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 展开区保留轻量层次，正文对照的两列和原值样式都来自主题变量。 */
+.privacy-detail-panel {
+  margin: 0 2px 2px;
+  padding: 16px 18px 15px;
+  border: 1px solid color-mix(in srgb, var(--primary) 16%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--muted) 48%, var(--card));
+}
+
+.privacy-detail-blocked {
+  border-color: color-mix(in srgb, var(--destructive) 24%, var(--border));
+}
+
+.privacy-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.privacy-detail-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--card));
+  color: var(--primary);
+}
+
+.privacy-detail-blocked .privacy-detail-icon {
+  background: color-mix(in srgb, var(--destructive) 10%, var(--card));
+  color: var(--destructive);
+}
+
+.privacy-detail-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.privacy-detail-title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.privacy-detail-subtitle {
+  margin: 3px 0 0;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.privacy-message-section {
+  min-width: 0;
+  margin-top: 13px;
+}
+
+.privacy-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.privacy-section-heading h4 {
+  margin: 0;
+  color: color-mix(in srgb, var(--foreground) 86%, var(--muted-foreground));
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.privacy-section-heading span {
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.privacy-detail-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.privacy-detail-status svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--primary);
+}
+
+.privacy-detail-status > span {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.privacy-detail-status > [data-slot="button"] {
+  flex-shrink: 0;
+}
+
+.privacy-truncated-note {
+  margin: 0 0 8px;
+  color: var(--caution);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.privacy-detail-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--destructive) 30%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--destructive) 6%, var(--card));
+  color: var(--destructive);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.privacy-comparisons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.privacy-comparison {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card);
+}
+
+.privacy-comparison-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 5px 11px 5px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.privacy-comparison-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 7px;
+  min-width: 0;
+}
+
+.privacy-comparison-identity strong {
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 630;
+  line-height: 1.5;
+}
+
+.privacy-comparison-identity span {
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.privacy-comparison-head > [data-slot="button"] {
+  flex-shrink: 0;
+}
+
+.privacy-comparison-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1px;
+  background: var(--border);
+}
+
+.privacy-message-pane {
+  min-width: 0;
+  padding: 10px 12px 11px;
+  background: color-mix(in srgb, var(--muted) 28%, var(--card));
+}
+
+.privacy-sent-pane {
+  background: var(--card);
+}
+
+.privacy-pane-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+}
+
+.privacy-message-text {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: color-mix(in srgb, var(--foreground) 86%, var(--muted-foreground));
+  font-size: 12px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.privacy-masked-value,
+.privacy-original-value,
+.privacy-alias-value {
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.privacy-masked-value {
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+
+.privacy-original-value {
+  background: color-mix(in srgb, var(--destructive) 11%, var(--card));
+  color: var(--destructive);
+  font-weight: 650;
+}
+
+.privacy-alias-value {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 550;
+}
+
+.privacy-blocked-value {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.privacy-reveal-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--caution) 7%, var(--card));
+  color: var(--caution);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.privacy-types {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.privacy-types h4 {
+  margin: 0 0 8px;
+  color: color-mix(in srgb, var(--foreground) 86%, var(--muted-foreground));
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.privacy-type-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 5px 18px;
+}
+
+.privacy-type-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.privacy-type-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.privacy-type-row strong {
+  flex-shrink: 0;
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.privacy-type-row small {
+  margin-left: 2px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 450;
+}
+
+.privacy-detail-footnote {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 10px 0 0;
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  line-height: 1.65;
+}
+
+.privacy-detail-footnote svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+@keyframes privacy-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.privacy-spin {
+  animation: privacy-spin 800ms linear infinite;
+}
+
+@container workspace (max-width: 760px) {
+  .privacy-table {
+    --table-head-inset: 8px;
+  }
+
+  .privacy-col-time {
+    width: 76px;
+  }
+
+  .privacy-col-result {
+    width: 70px;
+  }
+
+  .privacy-col-model {
+    width: 124px;
+  }
+
+  .privacy-col-provider {
+    width: 82px;
+  }
+
+  .privacy-col-hits {
+    width: 68px;
+  }
+
+  .privacy-col-toggle {
+    width: 40px;
+  }
+
+  .privacy-table td {
+    padding: 10px 8px;
+  }
+
+  .privacy-toggle-cell {
+    padding-inline: 2px !important;
+  }
+
+  .privacy-detail-cell {
+    padding: 0 8px 12px !important;
+  }
+
+  .privacy-comparison-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .privacy-detail-panel {
+    padding: 14px 12px 13px;
+  }
+}
+
+@media (max-width: 700px) {
+  .privacy-summary-band {
+    align-items: flex-start;
+    padding-inline: 12px;
+  }
+
+  .privacy-footer {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding-inline: 12px;
+  }
+
+  .privacy-pagination {
+    margin-left: auto;
+  }
+
+  .privacy-detail-panel {
+    padding: 14px;
+  }
+
+  .privacy-comparison-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .privacy-spin {
+    animation: none;
+  }
+
+  .privacy-chevron {
+    transition: none;
+  }
+}

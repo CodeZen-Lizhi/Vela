@@ -85,7 +85,7 @@
     { name: "调度", icon: Waypoints, enabled: true },
     { name: "模型验证", icon: FlaskConical, enabled: true },
     { name: "使用记录", icon: ScrollText, enabled: true },
-    { name: "脱敏统计", icon: ShieldCheck, enabled: true },
+    { name: "脱敏记录", icon: ShieldCheck, enabled: true },
   ];
   /** 面包屑末级显示的设置分类名称。 */
   const sectionName = $derived(
@@ -183,7 +183,7 @@
     <main class="app-main">
       {#if page === "总览"}<OverviewPage {notify} navigate={(target) => { if (target === "providers") page = "供应商"; else openSettings("connection"); }} />{:else if page === "供应商"}<ProvidersPage {notify} />{:else if page === "模型"}<ModelsPage {notify} />{:else if page === "调度"}<SchedulingPage
           {notify}
-        />{:else if page === "使用记录"}<RecordsPage {notify} />{:else if page === "模型验证"}<VerificationPage {notify} />{:else if page === "脱敏统计"}<PrivacyStats {notify} />{:else}<SettingsPage
+        />{:else if page === "使用记录"}<RecordsPage {notify} />{:else if page === "模型验证"}<VerificationPage {notify} />{:else if page === "脱敏记录"}<PrivacyStats />{:else}<SettingsPage
           section={settingsSection}
           {notify}
         />{/if}

@@ -8,6 +8,43 @@ import (
 	"time"
 )
 
+// PrivacyTrace 是一笔脱敏记录的正文对照读取结果，不携带敏感原值。
+type PrivacyTrace struct {
+	// ID 为请求稳定身份；State 为 available、none、expired 或 unavailable。
+	ID    string `json:"id"`
+	State string `json:"state"`
+	// Comparisons 按请求出现顺序保存遮蔽前文和实际代号；Truncated 表示快照被截断。
+	Comparisons []privacy.Comparison `json:"comparisons"`
+	Truncated   bool                 `json:"truncated,omitempty"`
+}
+
+// PrivacyTrace 按正文保留期限读取消息对照；过期、未采集或旧记录明确报告缺失。
+func (s *Store) PrivacyTrace(ctx context.Context, id string) (PrivacyTrace, error) {
+	trace := PrivacyTrace{ID: id, State: "unavailable", Comparisons: []privacy.Comparison{}}
+	record, err := s.Get(ctx, id)
+	if err != nil {
+		return trace, err
+	}
+	if record.Client == nil {
+		return trace, nil
+	}
+	if snapshot := record.Client.PrivacyComparison; snapshot != nil {
+		trace.Comparisons = snapshot.Items
+		trace.Truncated = snapshot.Truncated
+		if len(trace.Comparisons) > 0 {
+			trace.State = "available"
+			return trace, nil
+		}
+	}
+	switch record.Client.BodyState {
+	case "expired", "cleared":
+		trace.State = "expired"
+	case "available", "truncated":
+		trace.State = "none"
+	}
+	return trace, nil
+}
+
 // PrivacyPage 按命中规则的逻辑请求汇总，重试不重复计数。
 type PrivacyPage struct {
 	// Requests、Blocked、Total 为替换、拦截和两者合计的请求数。

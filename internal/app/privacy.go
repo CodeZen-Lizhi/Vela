@@ -55,6 +55,58 @@ func (s *VelaService) PreviewPrivacy(c privacy.Config, text string) (PrivacyPrev
 	return PrivacyPreview{Text: out, Summary: t.Summary()}, nil
 }
 
+// PrivacyTrace 读取指定脱敏记录的正文消息对照，正文保留期满或未采集时返回状态。
+func (s *VelaService) PrivacyTrace(ctx context.Context, id string) (records.PrivacyTrace, error) {
+	store, err := s.recordStore()
+	if err != nil {
+		return records.PrivacyTrace{}, err
+	}
+	return store.PrivacyTrace(ctx, id)
+}
+
+// PrivacyReveal 是用户主动显示一条消息对照时返回的原值结果。
+type PrivacyReveal struct {
+	// Values 按该条对照中替换片段出现顺序对齐，原值已清理的位置为空串。
+	Values []string `json:"values"`
+	// Available、Missing 分别为当前仍可还原和已随会话清理的片段数。
+	Available int `json:"available"`
+	Missing   int `json:"missing"`
+}
+
+// RevealPrivacyComparison 仅在用户点开对照时解析本机仍在内存中的代号，不写回记录。
+func (s *VelaService) RevealPrivacyComparison(ctx context.Context, id string, index int) (PrivacyReveal, error) {
+	result := PrivacyReveal{Values: []string{}}
+	if s.privacy == nil {
+		return result, errors.New("隐私保护尚未初始化")
+	}
+	store, err := s.recordStore()
+	if err != nil {
+		return result, err
+	}
+	record, err := store.Get(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	if record.Client == nil || record.Client.PrivacyComparison == nil || index < 0 || index >= len(record.Client.PrivacyComparison.Items) {
+		return result, errors.New("消息对照已过期或不存在")
+	}
+	_, engine := s.privacy.Snapshot()
+	for _, part := range record.Client.PrivacyComparison.Items[index].Parts {
+		if part.Kind == "" {
+			continue
+		}
+		value, ok := engine.Reveal(part.Alias)
+		if ok {
+			result.Values = append(result.Values, value)
+			result.Available++
+		} else {
+			result.Values = append(result.Values, "")
+			result.Missing++
+		}
+	}
+	return result, nil
+}
+
 // PrivacyStats 统计本机日期区间内命中规则的逻辑请求。
 func (s *VelaService) PrivacyStats(ctx context.Context, from, to int64, page int) (records.PrivacyPage, error) {
 	store, err := s.recordStore()

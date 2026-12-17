@@ -186,7 +186,7 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 		if method == "" {
 			method = http.MethodPost
 		}
-		ctx, finish, err = e.Records.Begin(ctx, records.Input{Scrub: turn.Diagnostic(), Method: method, Path: req.Path, ModelID: req.Request.Model, Protocol: req.Request.Protocol, Type: req.Type, Source: "business", Stream: req.Stream, Transport: requestTransport(req), Body: req.Body, Headers: req.Headers, ResourceQuery: (req.Method == http.MethodGet || req.Method == http.MethodDelete) && (req.Type == "video" || req.Type == "files" || req.Type == "interactions")})
+		ctx, finish, err = e.Records.Begin(ctx, records.Input{Scrub: turn.Diagnostic(), Method: method, Path: req.Path, ModelID: req.Request.Model, Protocol: req.Request.Protocol, Type: req.Type, Source: "business", Stream: req.Stream, Transport: requestTransport(req), Body: req.Body, Headers: req.Headers, PrivacyComparison: turn.Comparisons(), ResourceQuery: (req.Method == http.MethodGet || req.Method == http.MethodDelete) && (req.Type == "video" || req.Type == "files" || req.Type == "interactions")})
 		if err != nil {
 			return result, err
 		}

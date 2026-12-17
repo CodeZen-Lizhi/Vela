@@ -16,6 +16,62 @@ func testRulesEngine(t testing.TB, c Config) *Engine {
 	return e
 }
 
+// TestRevealCurrentSession 验证仅当前会话仍保留映射时可还原，清空后不恢复。
+func TestRevealCurrentSession(t *testing.T) {
+	e := testRulesEngine(t, Config{Secrets: true})
+	turn := e.Begin("dialog")
+	const raw = "secret-value-123"
+	alias := turn.MaskField("password", raw)
+	if got, ok := e.Reveal(alias); !ok || got != raw {
+		t.Fatalf("当前会话应可还原: %q %v", got, ok)
+	}
+	e.Clear()
+	if got, ok := e.Reveal(alias); ok || got != "" {
+		t.Fatalf("清空后不应还原: %q %v", got, ok)
+	}
+}
+
+// TestRevealEphemeralScope 验证无会话标识的请求在其临时范围内可查看，清理与下一次请求不复用。
+func TestRevealEphemeralScope(t *testing.T) {
+	e := testRulesEngine(t, Config{Secrets: true})
+	const raw = "secret-value-123"
+	first := e.Begin("")
+	alias := first.MaskField("password", raw)
+	if got, ok := e.Reveal(alias); !ok || got != raw {
+		t.Fatalf("临时范围应可还原: %q %v", got, ok)
+	}
+	if next := e.Begin("").MaskField("password", raw); next == alias {
+		t.Fatal("无会话请求不应复用上一个临时范围")
+	}
+	e.Clear()
+	if got, ok := e.Reveal(alias); ok || got != "" {
+		t.Fatalf("清空后不应还原临时范围: %q %v", got, ok)
+	}
+}
+
+// TestSessionCapacityPrefersEphemeral 验证总量上限优先驱逐无会话的临时范围，保留可复用会话。
+func TestSessionCapacityPrefersEphemeral(t *testing.T) {
+	e := testRulesEngine(t, Config{Secrets: true})
+	const raw = "testPassword123"
+	persistent := e.Begin("dialog")
+	persistentAlias := persistent.MaskField("password", raw)
+	ephemeral := e.Begin("")
+	ephemeralAlias := ephemeral.MaskField("password", raw)
+	for i := range 126 {
+		e.Begin(fmt.Sprintf("scope-%03d", i))
+	}
+	e.Begin("")
+	if got, ok := e.Reveal(ephemeralAlias); ok || got != "" {
+		t.Fatalf("超出上限后旧临时范围应被驱逐: %q %v", got, ok)
+	}
+	if got, ok := e.Reveal(persistentAlias); !ok || got != raw {
+		t.Fatalf("常规会话不应优先被驱逐: %q %v", got, ok)
+	}
+	if len(e.sessions) != 128 {
+		t.Fatalf("会话数量超过上限: %d", len(e.sessions))
+	}
+}
+
 // TestRuleCases 覆盖配置、自然语言、环境信息、误报及反向映射。
 func TestRuleCases(t *testing.T) {
 	e := testRulesEngine(t, Config{Secrets: true, Personal: true, Environment: true})

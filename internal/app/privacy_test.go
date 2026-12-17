@@ -91,13 +91,37 @@ func TestPrivacyGateway(t *testing.T) {
 	}
 	for _, row := range p.Rows {
 		d, err := s.RequestRecord(ctx, row.ID)
-		if err != nil || d.Privacy.Distinct != 1 || d.Client.RequestBody == "" {
+		if err != nil || d.Privacy.Distinct != 1 || d.Client.RequestBody == "" || d.Client.PrivacyComparison != nil {
 			t.Fatal(err, d)
+		}
+		store, err := s.recordStore()
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := store.Get(ctx, row.ID)
+		if err != nil || saved.Client == nil || saved.Client.PrivacyComparison == nil || len(saved.Client.PrivacyComparison.Items) == 0 {
+			t.Fatal(err, saved)
 		}
 		data, _ := json.Marshal(d)
 		if strings.Contains(string(data), "AcmePrivate") || strings.Contains(string(data), "BEGIN PRIVATE KEY") {
 			t.Error("上游错误或归档保留原文")
 		}
+	}
+	normal := p.Rows[len(p.Rows)-1]
+	trace, err := s.PrivacyTrace(ctx, normal.ID)
+	if err != nil || trace.State != "available" || len(trace.Comparisons) == 0 {
+		t.Fatalf("消息对照读取失败: %+v %v", trace, err)
+	}
+	reveal, err := s.RevealPrivacyComparison(ctx, normal.ID, 0)
+	if err != nil || reveal.Available == 0 || reveal.Missing != 0 || !strings.Contains(strings.Join(reveal.Values, " "), "AcmePrivate") {
+		t.Fatalf("当前会话原值还原失败: %+v %v", reveal, err)
+	}
+	if err = s.ClearPrivacy(); err != nil {
+		t.Fatal(err)
+	}
+	reveal, err = s.RevealPrivacyComparison(ctx, normal.ID, 0)
+	if err != nil || reveal.Available != 0 || reveal.Missing == 0 {
+		t.Fatalf("清理映射后仍返回原值: %+v %v", reveal, err)
 	}
 }
 
