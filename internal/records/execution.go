@@ -91,7 +91,11 @@ func AttemptProtection(ctx context.Context, protection Protection) error {
 	if scope.number == 0 {
 		return nil
 	}
-	run.record.Attempts[scope.number-1].Protection = protection
+	attempt := &run.record.Attempts[scope.number-1]
+	if attempt.Protection == protection {
+		return nil
+	}
+	attempt.Protection = protection
 	return run.store.save(context.WithoutCancel(ctx), run.record, false)
 }
 

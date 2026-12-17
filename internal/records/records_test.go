@@ -603,3 +603,23 @@ func TestVideoPolling(t *testing.T) {
 		t.Fatalf("轮询重复收费或误判重试: %+v", r)
 	}
 }
+
+// TestBeginPayloadRollback 验证正文写入失败不会留下孤立的活动记录。
+func TestBeginPayloadRollback(t *testing.T) {
+	s, _ := fixture(t)
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_payload BEFORE INSERT ON request_payloads
+	BEGIN SELECT RAISE(ABORT,'reject payload'); END`); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := s.Begin(context.Background(), Input{ModelID: "m1", Protocol: "chat", Body: []byte("{}")})
+	if err == nil || !strings.Contains(err.Error(), "reject payload") {
+		t.Fatalf("未触发正文写入失败 %v", err)
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT count(*) FROM request_records").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("回滚后仍有 %d 条请求记录", count)
+	}
+}

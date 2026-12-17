@@ -147,14 +147,33 @@ func retentionDays(ctx context.Context, db *sql.DB, name string, fallback int) (
 	return days, err
 }
 
-// putPayload 将活动正文暂存在请求会话，SQLite 只写脱敏头和状态。
+// saveWithPayload 在开启事务前准备正文，避免持有写锁进行序列化。
+func (s *session) saveWithPayload(ctx context.Context, number int, payload Payload) error {
+	data, err := s.encodePayload(number, payload)
+	if err != nil {
+		return err
+	}
+	return s.store.saveSnapshot(ctx, s.record, false, number, data)
+}
+
+// putPayload 单独更新正文，不重写请求摘要。
 func (s *session) putPayload(ctx context.Context, number int, payload Payload) error {
+	data, err := s.encodePayload(number, payload)
+	if err != nil {
+		return err
+	}
+	_, err = s.store.db.ExecContext(ctx, upsertPayloadSQL, s.record.ID, number, string(data))
+	return err
+}
+
+// encodePayload 将活动正文暂存在请求会话，SQLite 只写脱敏头和状态。
+func (s *session) encodePayload(number int, payload Payload) ([]byte, error) {
 	if s.store.archive != nil {
 		s.payloads[number] = payload
 		payload.RequestBody, payload.ResponseBody, payload.PrivacyComparison = "", "", nil
 		payload.BodyState = "unavailable"
 	}
-	return s.store.putPayload(ctx, s.record.ID, number, payload)
+	return json.Marshal(payload)
 }
 
 // archivePayloads 在请求结算时保存正文，失败单独记录，不改变执行结果。

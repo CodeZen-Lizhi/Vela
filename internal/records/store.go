@@ -236,9 +236,6 @@ func (s *Store) Begin(ctx context.Context, in Input) (context.Context, func(erro
 	if r.Type == "" {
 		r.Type = "chat"
 	}
-	if err = s.save(ctx, r, false); err != nil {
-		return ctx, nil, err
-	}
 	client := Payload{RequestHeaders: safeHeaders(in.Headers), RequestBody: sanitize(string(in.Body), headerSecrets(in.Headers)), BodyState: "available", PrivacyComparison: in.PrivacyComparison}
 	if len(in.Body) == 0 {
 		client.BodyState = "unavailable"
@@ -246,24 +243,22 @@ func (s *Store) Begin(ctx context.Context, in Input) (context.Context, func(erro
 		client.BodyState = "truncated"
 	}
 	run := &session{scrub: in.Scrub, store: s, record: r, secrets: headerSecrets(in.Headers), resourceQuery: in.ResourceQuery, payloads: make(map[int]Payload)}
-	if err = run.putPayload(ctx, 0, client); err != nil {
+	if err = run.saveWithPayload(ctx, 0, client); err != nil {
 		return ctx, nil, err
 	}
 	return context.WithValue(ctx, sessionKey{}, run), run.finish, nil
 }
 
-// putPayload 保存受独立保留期限控制的内容，不把正文塞进可检索摘要。
-func (s *Store) putPayload(ctx context.Context, id string, number int, p Payload) error {
-	data, err := json.Marshal(p)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO request_payloads VALUES(?,?,?) ON CONFLICT(request_id,number) DO UPDATE SET document=excluded.document`, id, number, string(data))
-	return err
-}
+// upsertPayloadSQL 供单独更新正文和随请求快照一起提交时共用。
+const upsertPayloadSQL = `INSERT INTO request_payloads VALUES(?,?,?) ON CONFLICT(request_id,number) DO UPDATE SET document=excluded.document`
 
 // save 将结束标记、小时概览及长期日累计在一个事务结算，重复收尾不重复计数。
 func (s *Store) save(ctx context.Context, r Record, final bool) error {
+	return s.saveSnapshot(ctx, r, final, 0, nil)
+}
+
+// saveSnapshot 将同一时点的摘要和可选正文元数据原子提交，终态同时结算统计。
+func (s *Store) saveSnapshot(ctx context.Context, r Record, final bool, number int, payload []byte) error {
 	r.Client = nil
 	for i := range r.Attempts {
 		r.Attempts[i].Payload = nil
@@ -293,6 +288,11 @@ func (s *Store) save(ctx context.Context, r Record, final bool) error {
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ended_at=excluded.ended_at,provider_id=excluded.provider_id,state=excluded.state,search=excluded.search,document=excluded.document,input_context=excluded.input_context,output_tokens=excluded.output_tokens,cache_read=excluded.cache_read,cost=excluded.cost,usage_known=excluded.usage_known,duration_ms=excluded.duration_ms`, r.ID, r.StartedAt, r.EndedAt, r.ModelID, r.ProviderID, r.Protocol, r.Source, r.State, search, string(data), contextTokens(r), outputTokens(r), cacheTokens(r), r.Cost, r.Usage != nil, r.DurationMillis)
 	if err != nil {
 		return err
+	}
+	if payload != nil {
+		if _, err = tx.ExecContext(ctx, upsertPayloadSQL, r.ID, number, string(payload)); err != nil {
+			return err
+		}
 	}
 	for _, option := range []struct{ kind, value, label string }{{"model", r.ModelID, r.ModelName}, {"provider", r.ProviderID, r.ProviderName}, {"protocol", r.Protocol, r.Protocol}, {"type", r.Type, r.Type}} {
 		if option.value != "" {

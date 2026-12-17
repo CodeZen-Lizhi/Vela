@@ -509,10 +509,7 @@ func (b *captureBody) complete() {
 		r.Attempts[b.attempt.Number-1] = b.attempt
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := b.run.putPayload(ctx, b.attempt.Number, b.payload); err != nil {
-			b.run.writeErr = errors.Join(b.run.writeErr, err)
-		}
-		if err := b.run.store.save(ctx, *r, false); err != nil {
+		if err := b.run.saveWithPayload(ctx, b.attempt.Number, b.payload); err != nil {
 			b.run.writeErr = errors.Join(b.run.writeErr, err)
 		}
 	})
