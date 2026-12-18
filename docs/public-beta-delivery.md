@@ -204,3 +204,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 应用外壳持续同步宿主更新状态，并在侧栏“设置”入口显示“新版”，下载中和已校验待重启分别显示“下载中”和“待重启”；折叠侧栏保留蓝点，按钮的可访问名称包含版本号。设置页改为说明启动后和运行期间自动检查，下载与重启仍由用户确认。权威需求同步 Aether 总方案 R55。
 
 验证：`go test -race ./internal/updates -count=1` 11 项通过，覆盖后台周期发现、下载或重启边界、失败静默和手动检查复用后台结果；受影响桌面入口与应用测试通过，最终全仓 `go test ./... -count=1` 945 项、`go vet ./...`、6 项发布脚本测试、许可检查与 Svelte 0 错误/0 警告通过。`npm run build:web` 成功，保留既有大 chunk 提示。实际 Vela 页面以隔离更新状态验证 1200 与 820 宽度、设置页文案、展开和折叠侧栏提示；820px 下文档宽度等于视口，无横向溢出。证据位于 `output/playwright/auto-update-sidebar.png`、`auto-update-settings.png`、`auto-update-collapsed.png`、`auto-update-820.png`。本次实现未替换日常应用，随 `0.1.0-beta.28` 发布的结果另记。
+
+## v0.1.0-beta.28 发布（2026-12-18）
+
+按用户要求发布供应用内更新，沿用本机签名构建与 GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.28 。发布时间为北京时间 2026-12-18 18:17:17，draft=false、prerelease=true。标签源码为 `96570672cadc232e673a9a7ea01ebd20818d2d38`，包含应用启动后及每小时自动发现更新、侧栏“设置”入口“新版/下载中/待重启”提示、折叠侧栏蓝点、后台失败静默与手动检查复用；自动检查不下载、安装或重启。从干净标签源码构建，未使用 allow-dirty。
+
+版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1` 945 项、更新管理器 race 测试 11 项、Svelte 0 错误/0 警告及安装器隔离测试均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过。
+
+候选目录：`.cache/release-beta28/source-20261218/build/release/0.1.0-beta.28/darwin-arm64/`、`.cache/release-beta28/source-20261218/build/release/0.1.0-beta.28/windows-amd64/`；公开下载校验记录：`.cache/release-beta28-public-20261218181722/`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
