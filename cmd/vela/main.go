@@ -305,6 +305,7 @@ func startApplication(dataDir string, isolated bool) error {
 		ApplyGateway: applyGateway,
 	})
 	mygo.Bind(service)
+	applicationUpdates.StartAutomatic()
 	queryWork.Add(1)
 	go func() {
 		defer queryWork.Done()

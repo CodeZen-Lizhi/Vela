@@ -4,7 +4,11 @@
   import { observeAttention } from "$lib/overview/attention.svelte";
   // 关注状态由外壳持有，切页继续观察已知倍率变化。
   onMount(observeAttention);
+  import { applicationUpdate, observeApplicationUpdate } from "$lib/settings/application-update.svelte";
+  // 应用更新状态由外壳持续同步，侧栏在未进入设置时也能发现新版本。
+  onMount(observeApplicationUpdate);
   import { Button } from "$lib/components/ui/button";
+  import { Badge } from "$lib/components/ui/badge";
   import { Toaster } from "$lib/components/ui/sonner";
   import { toast } from "svelte-sonner";
   import { mergeProps } from "bits-ui";
@@ -87,6 +91,10 @@
     { name: "使用记录", icon: ScrollText, enabled: true },
     { name: "脱敏记录", icon: ShieldCheck, enabled: true },
   ];
+  /** 只有后台已经发现版本时才显示侧栏提示；下载和待重启继续沿用同一提示位置。 */
+  const updatePhase = $derived(applicationUpdate.status?.phase ?? "");
+  const updateVisible = $derived(["available", "downloading", "ready"].includes(updatePhase));
+  const updateLabel = $derived(updatePhase === "ready" ? "待重启" : updatePhase === "downloading" ? "下载中" : "新版");
   /** 面包屑末级显示的设置分类名称。 */
   const sectionName = $derived(
     settingsSections.find((section) => section.id === settingsSection)?.name,
@@ -147,15 +155,15 @@
     </nav>
     <div class="settings-nav">
       <Hint side="right" overflowOnly={false} text={sidebarCollapsed ? "设置" : undefined}>{#snippet children(hintProps1)}<Button {...mergeProps(hintProps1, { onclick: toggleSettings })}
-        class="nav-item w-full"
+        class="nav-item relative w-full"
         variant="navigation" size="navigation"
-        aria-label="设置"
+        aria-label={updateVisible ? `设置，${updateLabel}${applicationUpdate.status?.version ? ` ${applicationUpdate.status.version}` : ""}` : "设置"}
 
         aria-current={page === "设置" ? "page" : undefined}
         aria-expanded={page === "设置" && settingsExpanded && !sidebarCollapsed}
         aria-controls={page === "设置" && settingsExpanded && !sidebarCollapsed ? "settings-subnav" : undefined}
 
-        ><Settings2 class="size-4" aria-hidden="true" /><span>设置</span></Button
+        ><Settings2 class="size-4" aria-hidden="true" /><span>设置</span>{#if updateVisible}<Badge variant={updatePhase === "ready" ? "positive" : "info"} class="update-badge ml-auto" aria-hidden="true">{updateLabel}</Badge><span class="update-dot" aria-hidden="true"></span>{/if}</Button
       >{/snippet}</Hint>
       {#if page === "设置" && settingsExpanded && !sidebarCollapsed}
         <nav id="settings-subnav" class="settings-subnav" aria-label="设置分类">

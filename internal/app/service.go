@@ -26,7 +26,7 @@ type VelaService struct {
 	privacy *privacy.Settings
 	// refresh 保存桌面后台本地查询结果。
 	refresh localRefresh
-	// updates 管理主动检查、下载及用户确认重启，生命周期由宿主持有。
+	// updates 管理后台发现、手动检查、下载及用户确认重启，生命周期由宿主持有。
 	updates *updates.Manager
 	// records 管理独立请求历史与清理，生命周期由桌面宿主持有。
 	records *records.Store

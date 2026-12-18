@@ -252,6 +252,21 @@
 }
 .sidebar-collapsed .nav-item { padding-inline: 0; }
 .sidebar-collapsed .sidebar-brand { justify-content: center; }
+.update-badge { pointer-events: none; }
+.update-dot { display: none; }
+.sidebar-collapsed .nav-item .update-badge { display: none; }
+.sidebar-collapsed .nav-item .update-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--muted);
+  visibility: visible;
+}
 
 .price-section {
   padding: 16px;

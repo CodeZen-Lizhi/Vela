@@ -6,13 +6,18 @@
   import { Progress } from "$lib/components/ui/progress";
   import * as Alert from "$lib/components/ui/alert";
   import * as Dialog from "$lib/components/ui/dialog";
-  import { VelaService, type Status as UpdatesStatus } from "$lib/generated/mygo";
+  import { VelaService } from "$lib/generated/mygo";
   import { errorMessage } from "./sections";
+  import {
+    applicationUpdate,
+    checkApplicationUpdate,
+    refreshApplicationUpdate,
+  } from "./application-update.svelte";
 
-  /** 应用更新仅由用户触发，离开面板不取消已经开始的下载。 */
+  /** 后台发现只提示可用版本，下载与重启仍需用户操作，离开面板不取消下载。 */
   const desktop = isMyGo();
-  /** updateState 来自宿主；busy 只表示当前界面操作尚未返回，避免重复点击。 */
-  let updateState = $state<UpdatesStatus | null>(null);
+  /** 外壳与设置共享宿主状态，自动检查结果无需重新进入本页即可显示。 */
+  const updateState = $derived(applicationUpdate.status);
   let busy = $state(false);
   let error = $state("");
   let confirming = $state(false);
@@ -21,13 +26,13 @@
 
   /** 读取状态；失败明确显示错误，不能展示为没有更新。 */
   async function load(): Promise<void> {
-    updateState = await VelaService.applicationUpdate();
+    await refreshApplicationUpdate();
   }
   /** 检查固定官方源，失败后保留可重试入口。 */
   async function check(): Promise<void> {
     if (busy) return;
     busy = true; error = "";
-    try { updateState = await VelaService.checkApplicationUpdate(); }
+    try { await checkApplicationUpdate(); }
     catch (cause) { error = errorMessage(cause); }
     finally { busy = false; }
   }
@@ -51,18 +56,18 @@
   function megabytes(bytes: number): string { return `${(bytes / 1048576).toFixed(1)} MB`; }
   onMount(() => { if (desktop) void load().catch(cause => error = errorMessage(cause)); });
   $effect(() => {
-    if (updateState?.phase !== "downloading") return;
+    const checking = updateState?.phase === "checking";
+    if (updateState?.phase !== "downloading" && !checking) return;
     let disposed = false;
     let reading = false;
     const timer = setInterval(async () => {
       if (reading) return;
       reading = true;
       try {
-        const next = await VelaService.applicationUpdate();
-        if (!disposed) { updateState = next; error = ""; }
+        if (!disposed) { await refreshApplicationUpdate(); error = ""; }
       } catch (cause) { if (!disposed) error = errorMessage(cause); }
       finally { reading = false; }
-    }, 500);
+    }, checking ? 1000 : 500);
     return () => { disposed = true; clearInterval(timer); };
   });
 </script>
@@ -71,7 +76,7 @@
   <div class="settings-heading">
     <div>
       <h2 id="application-update-title">应用更新</h2>
-      <p>当前版本 {updateState?.currentVersion || import.meta.env.VITE_VELA_VERSION} · 手动检查、下载并确认重启</p>
+      <p>当前版本 {updateState?.currentVersion || import.meta.env.VITE_VELA_VERSION} · 启动后和运行期间自动检查，下载并确认重启</p>
     </div>
     {#if updateState?.phase === "available"}
       <Button variant="outline" size="sm" disabled={busy} onclick={download}><Download aria-hidden="true" />下载更新</Button>

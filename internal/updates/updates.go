@@ -1,4 +1,4 @@
-// Package updates 管理用户主动触发的应用更新，下载校验与替换交给桌面更新器。
+// Package updates 管理应用更新的后台发现与用户确认后的下载校验和替换。
 package updates
 
 import (
@@ -6,6 +6,13 @@ import (
 	"errors"
 	"sync"
 	"time"
+)
+
+const (
+	// automaticInitialDelay 给应用启动留出窗口初始化时间，再执行首次后台检查。
+	automaticInitialDelay = 5 * time.Second
+	// automaticInterval 控制应用持续运行时的后台发现频率；不会触发下载或重启。
+	automaticInterval = time.Hour
 )
 
 // Status 是界面可读取的更新状态；下载失败保留已检查的新版本，允许重试。
@@ -51,61 +58,154 @@ type Manager struct {
 	mu      sync.Mutex
 	state   Status
 	backend Backend
-	ctx     context.Context
-	cancel  context.CancelFunc
-	work    sync.WaitGroup
-	closed  bool
+	// checkDone 在当前检查结束时关闭，手动检查据此等待同一次后台结果。
+	checkDone chan struct{}
+	// automatic 表示后台发现任务已启动，重复调用不会叠加定时任务。
+	automatic bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	work      sync.WaitGroup
+	closed    bool
 }
 
-// New 创建只接受用户主动操作的更新管理器，不启动定时检查或静默下载。
+// New 创建更新管理器；后台发现由 StartAutomatic 开启，下载与重启仍需显式操作。
 func New(version string, backend Backend) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{state: Status{CurrentVersion: version, Phase: "idle"}, backend: backend, ctx: ctx, cancel: cancel}
+}
+
+// statusLocked 返回已持有互斥锁时的状态快照，并按当前安装位置刷新能力。
+func (m *Manager) statusLocked() Status {
+	state := m.state
+	state.Enabled = m.backend.Enabled()
+	return state
 }
 
 // Status 返回当前一致快照，并核对系统是否允许更新此安装位置。
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	state := m.state
-	state.Enabled = m.backend.Enabled()
-	return state
+	return m.statusLocked()
 }
 
-// Check 在空闲状态检查新版本；重复请求不会开启并行检查或覆盖已下载版本。
-func (m *Manager) Check() Status {
+// StartAutomatic 启动启动后检查和每小时发现；只更新可用版本，不下载、安装或重启。
+func (m *Manager) StartAutomatic() {
+	m.startAutomatic(automaticInitialDelay, automaticInterval)
+}
+
+// startAutomatic 允许测试缩短等待时间；非正间隔按默认周期处理，避免忙循环。
+func (m *Manager) startAutomatic(initial, interval time.Duration) {
+	if initial < 0 {
+		initial = 0
+	}
+	if interval <= 0 {
+		interval = automaticInterval
+	}
 	m.mu.Lock()
-	if m.closed || m.state.Phase == "checking" || m.state.Phase == "downloading" || m.state.Phase == "ready" || m.state.Phase == "restarting" {
+	if m.closed || m.automatic || !m.backend.Enabled() {
 		m.mu.Unlock()
-		return m.Status()
+		return
 	}
-	if !m.backend.Enabled() {
-		m.state.Error = "当前为开发版、只读位置或安装目录不可写，请使用 DMG 安装到应用程序后再更新。"
-		m.mu.Unlock()
-		return m.Status()
-	}
-	m.state.Phase = "checking"
-	m.state.Error = ""
+	m.automatic = true
 	m.work.Add(1)
 	m.mu.Unlock()
-	defer m.work.Done()
+	go func() {
+		defer m.work.Done()
+		timer := time.NewTimer(initial)
+		defer timer.Stop()
+		for {
+			select {
+			case <-m.ctx.Done():
+				return
+			case <-timer.C:
+			}
+			m.check(false)
+			timer.Reset(interval)
+		}
+	}()
+}
+
+// Check 手动检查新版本；若后台检查正在执行，则等待并返回同一次结果。
+func (m *Manager) Check() Status {
+	return m.check(true)
+}
+
+// check 串行执行检查；自动检查失败保持原有可用状态，手动检查保留明确错误。
+func (m *Manager) check(manual bool) Status {
+	m.mu.Lock()
+	if m.closed {
+		state := m.statusLocked()
+		m.mu.Unlock()
+		return state
+	}
+	if m.state.Phase == "checking" {
+		done := m.checkDone
+		if !manual {
+			state := m.statusLocked()
+			m.mu.Unlock()
+			return state
+		}
+		m.mu.Unlock()
+		<-done
+		return m.Status()
+	}
+	if m.state.Phase == "downloading" || m.state.Phase == "ready" || m.state.Phase == "restarting" ||
+		(!manual && m.state.Phase == "available") {
+		state := m.statusLocked()
+		m.mu.Unlock()
+		return state
+	}
+	if !m.backend.Enabled() {
+		if manual {
+			m.state.Error = "当前为开发版、只读位置或安装目录不可写，请使用 DMG 安装到应用程序后再更新。"
+		}
+		state := m.statusLocked()
+		m.mu.Unlock()
+		return state
+	}
+	previous := m.state
+	m.state.Phase = "checking"
+	m.state.Error = ""
+	done := make(chan struct{})
+	m.checkDone = done
+	m.work.Add(1)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.checkDone = nil
+		close(done)
+		m.mu.Unlock()
+		m.work.Done()
+	}()
 	ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
 	defer cancel()
 	release, err := m.backend.Check(ctx)
 	m.mu.Lock()
-	m.state.Phase = "latest"
-	m.state.Version = ""
-	m.state.Notes = ""
+	defer m.mu.Unlock()
 	if err != nil {
-		m.state.Phase = "idle"
-		m.state.Error = err.Error()
+		if manual {
+			m.state.Phase = "idle"
+			m.state.Version = ""
+			m.state.Notes = ""
+			m.state.Error = err.Error()
+		} else {
+			m.state.Phase = previous.Phase
+			m.state.Version = previous.Version
+			m.state.Notes = previous.Notes
+			m.state.Error = previous.Error
+		}
 	} else if release != nil {
 		m.state.Phase = "available"
 		m.state.Version = release.Version
 		m.state.Notes = release.Notes
+		m.state.Error = ""
+	} else {
+		m.state.Phase = "latest"
+		m.state.Version = ""
+		m.state.Notes = ""
+		m.state.Error = ""
 	}
-	m.mu.Unlock()
-	return m.Status()
+	return m.statusLocked()
 }
 
 // Download 启动已检查版本的下载；成功后仅进入 ready，必须再次明确确认才重启。
