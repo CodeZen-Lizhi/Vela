@@ -47,7 +47,14 @@ func Load(store *credentials.Store) (*Settings, error) {
 	} else if json.Unmarshal(data, &s.saved) != nil {
 		return nil, errors.New("隐私配置损坏")
 	}
+	// 已保存的旧版关闭选项保持不还原，首次使用则采用引擎的路径默认值。
+	if data != nil && s.saved.Policy.ToolRestore == nil && !s.saved.Policy.RestoreTools {
+		s.saved.Policy.ToolRestore = map[string]string{}
+	}
 	s.engine, err = NewEngine(s.saved.Policy, s.saved.Key)
+	if err == nil {
+		s.saved.Policy.ToolRestore = maps.Clone(s.engine.config.ToolRestore)
+	}
 	return s, err
 }
 
@@ -55,7 +62,9 @@ func Load(store *credentials.Store) (*Settings, error) {
 func (s *Settings) Snapshot() (Config, *Engine) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.saved.Policy, s.engine
+	c := s.saved.Policy
+	c.ToolRestore = maps.Clone(c.ToolRestore)
+	return c, s.engine
 }
 
 // Save 先校验草稿，再替换本机配置。
@@ -67,6 +76,8 @@ func (s *Settings) Save(c Config) error {
 	if err != nil {
 		return err
 	}
+	next.Policy.ToolRestore = maps.Clone(engine.config.ToolRestore)
+	next.Policy.RestoreTools = engine.config.RestoreTools
 	data, err := json.Marshal(next)
 	if err != nil {
 		return err

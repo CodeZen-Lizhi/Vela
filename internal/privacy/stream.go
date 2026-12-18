@@ -23,6 +23,8 @@ type Writer struct {
 	tails     map[string]fragment
 	queue     []responseEvent
 	heldBytes int
+	// prefixes 仅保留每条工具增量最近的路径前缀，用于跨事件判断主目录。
+	prefixes map[string]string
 }
 
 // fragment 将跨事件占位符和原始输出字段关联。
@@ -41,7 +43,7 @@ type responseEvent struct {
 
 // Writer 建立只在客户端输出端使用的还原器。
 func (t *Turn) Writer(out io.Writer, stream bool) *Writer {
-	return &Writer{turn: t, out: out, stream: stream, tails: make(map[string]fragment)}
+	return &Writer{turn: t, out: out, stream: stream, tails: make(map[string]fragment), prefixes: make(map[string]string)}
 }
 
 // Write 接收网关标准化的 LF 分隔事件，网络写入分片不要求落在 UTF-8 边界。
@@ -192,7 +194,7 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 				index = obj["index"]
 			}
 			if s, ok := v.(string); ok && tool {
-				m[i] = w.turn.Restore(s)
+				m[i] = w.toolValue(s, "", false)
 				changed = true
 				continue
 			}
@@ -214,7 +216,7 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 		}
 		for k, v := range m {
 			arg := tool || k == "args" || k == "arguments" || k == "input" || k == "partial_json" || k == "action" || k == "code" || k == "command" || k == "delta" && (kind == "response.function_call_arguments.delta" || kind == "response.custom_tool_call_input.delta")
-			if arg && !w.turn.RestoreTools() {
+			if arg && !w.turn.RestoreTools() && len(w.turn.engine.config.ToolRestore) == 0 {
 				continue
 			}
 			s, ok := v.(string)
@@ -242,7 +244,7 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 				delete(w.tails, id)
 				changed = true
 			}
-			if !strings.Contains(s, "{") {
+			if !strings.Contains(s, "{") && !(arg && w.stream) {
 				continue
 			}
 			if w.stream {
@@ -251,12 +253,9 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 					changed = true
 				}
 			}
-			if arg && (k == "arguments" || k == "partial_json" || kind == "response.function_call_arguments.delta") {
-				s = aliasRE.ReplaceAllStringFunc(s, func(p string) string {
-					// JSON 字符串的内容再作为外层响应字段编码。
-					b, _ := json.Marshal(w.turn.Restore(p))
-					return string(b[1 : len(b)-1])
-				})
+			if arg {
+				encoded := k == "arguments" || k == "partial_json" || kind == "response.function_call_arguments.delta"
+				s = w.toolValue(s, id, encoded)
 			} else {
 				s = w.turn.Restore(s)
 			}
@@ -265,4 +264,57 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 		}
 	}
 	return changed
+}
+
+// pathValue 限制默认写回字符，避免把命令分隔符等带进工具命令。
+var pathValue = regexp.MustCompile(`^[-./_\pL\pN ]+$`)
+
+// PreviewTool 复用客户端写回逻辑，模拟模型原样返回代号的工具参数。
+func (t *Turn) PreviewTool(text string) string {
+	return t.Writer(io.Discard, false).toolValue(text, "", false)
+}
+
+// toolValue 按当前请求的策略恢复工具参数，内嵌 JSON 需要再次转义。
+func (w *Writer) toolValue(s, id string, encoded bool) string {
+	prefix := w.prefixes[id]
+	if w.stream && id != "" && !w.turn.RestoreTools() {
+		complete := s
+		if frag, ok := w.tails[id]; ok {
+			complete = strings.TrimSuffix(s, frag.tail)
+		}
+		last := prefix + complete
+		w.prefixes[id] = last[max(0, len(last)-16):]
+	}
+	var out strings.Builder
+	cursor := 0
+	for _, pos := range aliasRE.FindAllStringIndex(s, -1) {
+		p := s[pos[0]:pos[1]]
+		if !w.turn.RestoreTools() {
+			before := strings.ToLower(strings.ReplaceAll(prefix+s[max(0, pos[0]-16):pos[0]], "\\", "/"))
+			before = strings.ReplaceAll(before, "//", "/")
+			home := strings.HasSuffix(before, "/users/") || strings.HasSuffix(before, "/home/")
+			// 按完整类型判断，避免同前缀的自定义规则进入路径还原。
+			kind := p[2 : len(p)-19]
+			mode := w.turn.engine.config.ToolRestore[kind]
+			if mode != "restore" && !(home && mode == "path") {
+				continue
+			}
+			if v, ok := w.turn.values[p]; ok && (w.turn.aliases[v] != p || (kind == "WORKDIR" || mode == "path") && !pathValue.MatchString(v)) {
+				continue
+			}
+		}
+		value := w.turn.Restore(p)
+		if encoded {
+			b, _ := json.Marshal(value)
+			value = string(b[1 : len(b)-1])
+		}
+		out.WriteString(s[cursor:pos[0]])
+		out.WriteString(value)
+		cursor = pos[1]
+	}
+	if cursor == 0 {
+		return s
+	}
+	out.WriteString(s[cursor:])
+	return out.String()
 }

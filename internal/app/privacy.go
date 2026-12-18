@@ -37,6 +37,8 @@ func (s *VelaService) ClearPrivacy() error {
 
 // PrivacyPreview 仅供当前窗口展示。
 type PrivacyPreview struct {
+	// ToolText 为模拟工具收到的参数，拦截时无工具调用。
+	ToolText string `json:"toolText"`
 	// Text、Summary 为替换后的文本和命中统计。
 	Text    string                 `json:"text"`
 	Summary privacy.PrivacySummary `json:"summary"`
@@ -52,7 +54,11 @@ func (s *VelaService) PreviewPrivacy(c privacy.Config, text string) (PrivacyPrev
 	}
 	t := e.Begin("")
 	out := t.Mask(text)
-	return PrivacyPreview{Text: out, Summary: t.Summary()}, nil
+	result := PrivacyPreview{Text: out, Summary: t.Summary()}
+	if !result.Summary.Blocked {
+		result.ToolText = t.PreviewTool(out)
+	}
+	return result, nil
 }
 
 // PrivacyTrace 读取指定脱敏记录的正文消息对照，正文保留期满或未采集时返回状态。

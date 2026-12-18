@@ -31,13 +31,24 @@ const credentialField = `(?i)(?:api key|[\w.-]*(?:password|passwd|pwd|passphrase
 // fieldRE 只匹配完整的凭据字段。
 var fieldRE = regexp.MustCompile("^" + credentialField + "$")
 
-// fieldKind 只接受完整敏感字段名，排除 Token 数量等相似字段。
-func fieldKind(k string) string {
+// fieldKind 文本和结构化字段共用分类。只有独立目录变量搭配绝对路径才交给环境规则。
+func fieldKind(k, value string) string {
 	if !fieldRE.MatchString(k) {
 		return ""
 	}
+	shell := k == "PWD" || k == "OLDPWD"
 	k = strings.ToLower(k)
 	switch {
+	case shell && (value == "/" || value == "$HOME" || value == "$PWD"):
+		return ""
+	case shell && strings.HasPrefix(value, "/") && !strings.Contains(value[1:], "/"):
+		return "WORKDIR"
+	case (k == "pwd" || k == "oldpwd") && strings.HasPrefix(value, "/") && strings.Contains(value[1:], "/"):
+		// 用户主目录由路径规则分别提取用户名、项目名，避免整条路径进入密码映射。
+		if strings.HasPrefix(value, "/Users/") || strings.HasPrefix(value, "/home/") {
+			return ""
+		}
+		return "WORKDIR"
 	case k == "cookie":
 		return "COOKIE"
 	case k == "authorization":
@@ -51,9 +62,59 @@ func fieldKind(k string) string {
 	}
 }
 
+// fieldRule 将字段分类与对应的开关、动作一起应用，避免目录继承密码的拦截策略。
+func (e *Engine) fieldRule(key, value string) (string, string) {
+	kind := fieldKind(key, value)
+	enabled := e.config.Secrets
+	if kind == "WORKDIR" {
+		enabled = e.config.Environment
+	}
+	if kind == "" || !enabled {
+		return "", "off"
+	}
+	return kind, e.config.Actions[kind]
+}
+
+// usageCount 只匹配用量字段中的非负整数字面量。
+var usageCount = regexp.MustCompile(`^[0-9]+[};]?$`)
+
+// codeReference 识别环境变量和不带实参的调用，含实参的表达式仍交给凭据规则。
+var codeReference = regexp.MustCompile(`^(?:\$[A-Z_][A-Z0-9_]*|process\.env\.[A-Za-z_]\w*|(?:await[ \t]+)?[a-zA-Z_]\w*(?:\.\w+)*\(\)|(?:os\.Getenv|System\.getenv|os\.getenv)\(["'][A-Za-z_]\w*["']\))[;}]?(?:\s|,|$)`)
+
+// nonLiteralField 仅判断文本中未加引号的字段，结构化字符串和带引号的值仍按原规则保护。
+func nonLiteralField(key, separator, value, rest string) bool {
+	sep := strings.TrimSpace(separator)
+	if sep == "是" {
+		switch strings.TrimRight(value, "？?！!") {
+		case "什么", "什么意思", "用来验证身份的", "用于验证身份的":
+			return true
+		}
+	}
+	if sep == "=" && strings.HasPrefix(value, "=") && (value == "=" || value == "==") {
+		return true
+	}
+	switch strings.ToLower(key) {
+	case "input_token", "output_token", "total_token", "prompt_token", "completion_token":
+		return usageCount.MatchString(value)
+	}
+	if sep != "=" && !strings.HasSuffix(sep, ":") {
+		return false
+	}
+	switch strings.TrimRight(value, ";}") {
+	case "undefined", "null", "nil", "None":
+		return true
+	case "string", "String":
+		return sep == ":"
+	}
+	return codeReference.MatchString(rest)
+}
+
+// abbreviatedAlias 仅跳过整个值为内置代号简写的情况，不能用于还原或豁免相邻内容。
+var abbreviatedAlias = regexp.MustCompile(`^\{\{(?:USERNAME|WORKDIR|HOSTNAME|PRIVATE_IP|PUBLIC_IP|GIT|DOMAIN|TIMEZONE|LOCALE|PRIVATE_KEY|API_KEY|TOKEN|AUTH|COOKIE|PASSWORD|EMAIL|PHONE|ID_CARD|BANK_CARD|TERM)_?(?:\.{3}|…)\}\}$`)
+
 // dummy 识别环境变量引用、使用示例与已遮盖字段。
 func dummy(v string) bool {
-	return strings.Trim(v, "*") == "" || strings.HasPrefix(v, "${") && strings.HasSuffix(v, "}") || strings.HasPrefix(v, "YOUR_") || aliasRE.FindString(v) == v
+	return strings.Trim(v, "*") == "" || strings.HasPrefix(v, "${") && strings.HasSuffix(v, "}") || strings.HasPrefix(v, "YOUR_") || aliasRE.FindString(v) == v || abbreviatedAlias.MatchString(v)
 }
 
 // compile 为此设置版本建立固定扫描顺序，禁止未知规则动作及空匹配。
@@ -71,7 +132,7 @@ func (e *Engine) compile(c Config) error {
 	add(c.Secrets, "AUTH", `(?i)\b(?:bearer|authorization[ \t]*:[ \t]*basic)[ \t]+([^\s"',;]+)`)
 	add(c.Secrets, "COOKIE", `(?im)\bcookie\s*:\s*([^\r\n"']+)`)
 	add(c.Secrets, "PASSWORD", `://[^\s:/@]*:([^\s/?#]+)@`)
-	if c.Secrets {
+	if c.Secrets || c.Environment {
 		e.rules = append(e.rules, matcher{"field", "", regexp.MustCompile(`(` + credentialField + `)["']?[ \t]*(?:[:=：]|是|为)[ \t]*(?:"((?:[^"\\]|\\.)+)"|'([^']+)'|([^\s,;'"，。]+))`)})
 	}
 	add(c.Personal, "EMAIL", `[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}`)
@@ -79,6 +140,7 @@ func (e *Engine) compile(c Config) error {
 	add(c.Personal, "ID_CARD", `[1-9]\d{16}[\dXx]`)
 	add(c.Personal, "BANK_CARD", `[3-6](?:[ -]?\d){12,18}`)
 	add(c.Environment, "USERNAME", `(?i)(?:[/\\](?:home|users)[/\\]|\b(?:user|username)[:=]\s*)([^\s/\\"'<>]+)`)
+	add(c.Environment, "WORKDIR", `(?i)[a-z]:\\+Users\\+[^\\/\s]+\\+([^\\/"'<>\s]+)`)
 	add(c.Environment, "WORKDIR", `(?i)(?:/(?:Users|home)/[^/\s]+/(?:projects|[^/\s]+Projects|work|repos|src|code|dev|workspace)/|/(?:Users|home)/[^/\s]+/)([^\s/"'<>]+)`)
 	add(c.Environment, "WORKDIR", `(?i)(?:<cwd>|(?:working directory|cwd|workdir)[:=]\s*)/(?:[^/\s]+/)*([^/\s"'<>]+)`)
 	add(c.Environment, "HOSTNAME", `(?i)(?:\b(?:host|hostname)\s*[:=]\s*["']?|\b[\w.-]+@)([\w.-]+)`)
@@ -151,8 +213,6 @@ func (e *Engine) scan(s string) []match {
 				j = 2
 			}
 			if k == "field" {
-				k = fieldKind(s[m[2]:m[3]])
-				a = e.config.Actions[k]
 				j = 4
 			}
 			for j < len(m) && m[j] < 0 {
@@ -161,10 +221,20 @@ func (e *Engine) scan(s string) []match {
 			if j >= len(m) {
 				j = 0
 			}
+			lo, hi := m[j], m[j+1]
+			if k == "field" {
+				key := s[m[2]:m[3]]
+				if j == 8 && nonLiteralField(key, s[m[3]:lo], s[lo:hi], s[lo:]) {
+					continue
+				}
+				k, a = e.fieldRule(key, s[lo:hi])
+			}
 			if a == "off" {
 				continue
 			}
-			lo, hi := m[j], m[j+1]
+			if k == "USERNAME" || k == "WORKDIR" {
+				hi = lo + len(strings.TrimRight(s[lo:hi], "`"))
+			}
 			if k == "AUTH" && (strings.EqualFold(s[lo:hi], "Bearer") || strings.EqualFold(s[lo:hi], "Basic")) {
 				continue
 			}
@@ -210,6 +280,8 @@ func boundary(s string, lo, hi int) bool {
 func validHit(k, s string, lo, hi int, whole bool) bool {
 	v := s[lo:hi]
 	switch k {
+	case "USERNAME", "WORKDIR":
+		return !abbreviatedAlias.MatchString(v)
 	case "TERM":
 		return !whole || boundary(s, lo, hi)
 	case "PRIVATE_IP", "PUBLIC_IP", "HOSTNAME":
@@ -225,8 +297,11 @@ func validHit(k, s string, lo, hi int, whole bool) bool {
 		if lo > 0 && isASCIIWord(s[lo-1]) || hi < len(s) && isASCIIWord(s[hi]) {
 			return false
 		}
+		if orderPrefix.MatchString(s[max(0, lo-32):lo]) && (k == "PHONE" || k == "BANK_CARD") {
+			return false
+		}
 		if k == "PHONE" {
-			return !orderPrefix.MatchString(s[max(0, lo-32):lo])
+			return true
 		}
 		if k == "ID_CARD" {
 			if _, err := time.Parse("20060102", v[6:14]); err != nil {
@@ -269,7 +344,7 @@ func validHit(k, s string, lo, hi int, whole bool) bool {
 }
 
 // versionPrefix 标识四段版本号而非 IP。
-var versionPrefix = regexp.MustCompile(`(?i)(?:version|版本号?|ver)["' :=：]*$`)
+var versionPrefix = regexp.MustCompile(`(?i)(?:\b(?:version|ver|build)|版本号?)["' :=：]*$`)
 
 // orderPrefix 排除订单号等明确的业务编号。
 var orderPrefix = regexp.MustCompile(`(?i)(?:order[_-]?id|trace[_-]?id|订单号|编号)["' :=：]*$`)

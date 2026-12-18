@@ -181,3 +181,69 @@ func TestConcurrentScopes(t *testing.T) {
 		})
 	}
 }
+
+// TestAbbreviatedAlias 简写只代表展示占位符，不能吞掉相邻或形似占位符的真实值。
+func TestAbbreviatedAlias(t *testing.T) {
+	turn := testRulesEngine(t, Config{Environment: true, Secrets: true}).Begin("example")
+	path := "/Users/" + "{{USERNAME...}}/{{WORKDIR_…}}/skills"
+	if turn.Mask(path) != path || turn.MaskField("password", "{{PASSWORD_...}}") != "{{PASSWORD_...}}" || turn.Summary().Hits != 0 {
+		t.Fatal("简写占位符被再次脱敏")
+	}
+	mixed := "/Users/" + "{{USERNAME...}}/privateProject/skills"
+	if got := turn.Mask(mixed); strings.Contains(got, "privateProject") || turn.Restore(got) != mixed || turn.Summary().Hits != 1 {
+		t.Fatal("简写旁的真实工作目录应独立脱敏")
+	}
+	for _, value := range []string{"{{USERNAME_exampleValue}}", "{{other...}}", "{{PASSWORD_...}}suffix"} {
+		got := turn.MaskField("password", value)
+		if got == value || turn.Restore(got) != value {
+			t.Fatal("真实字段应正常替换和还原")
+		}
+	}
+}
+
+// TestShellDirectory 区分目录变量与密码，检查格式边界和同一会话的后续匹配。
+func TestShellDirectory(t *testing.T) {
+	e := testRulesEngine(t, Config{Environment: true, Secrets: true})
+	home := "/Users/" + "sampleuser"
+	for _, field := range []string{"PWD", "OLDPWD", "pwd"} {
+		turn := e.Begin(field)
+		path := home + "/sampleproject"
+		src := "`" + field + "=" + path + "`"
+		got := turn.Mask(src)
+		if turn.Summary().Kinds["PASSWORD"] != 0 || turn.Summary().Kinds["USERNAME"] != 1 || turn.Summary().Kinds["WORKDIR"] != 1 || !strings.HasSuffix(got, "`") || turn.Restore(got) != src {
+			t.Errorf("%s 路径分类或边界错误", field)
+		}
+		next := e.Begin(field)
+		plain := next.MaskField(field, home)
+		if next.Mask("`"+home+"`") != "`"+plain+"`" || next.Summary().Kinds["USERNAME"] != 2 || next.Summary().Kinds["PASSWORD"] != 0 {
+			t.Errorf("%s 路径被误记为密码或包含反引号", field)
+		}
+	}
+	for _, field := range []string{"DB_PWD", "password", "pwd"} {
+		turn := e.Begin("config-" + field)
+		value := "exampleOnly42"
+		if field != "pwd" {
+			value = home
+		}
+		if turn.MaskField(field, value) == value || turn.Summary().Kinds["PASSWORD"] != 1 {
+			t.Errorf("%s 密码漏检", field)
+		}
+	}
+}
+
+// TestDirectoryPolicy 目录遵循环境开关，普通密码仍按凭据策略处理。
+func TestDirectoryPolicy(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		e := testRulesEngine(t, Config{Secrets: true, Environment: enabled, Actions: map[string]string{"PASSWORD": "block"}})
+		turn := e.Begin("shell")
+		path := "/opt/app"
+		got := turn.MaskField("OLDPWD", path)
+		if turn.Summary().Blocked || (got != path) != enabled || turn.Restore(got) != path {
+			t.Fatal("目录未遵循环境开关")
+		}
+		turn.MaskField("pwd", "/exampleOnly42")
+		if !turn.Summary().Blocked {
+			t.Fatal("单个斜杠开头的密码不应被跳过")
+		}
+	}
+}

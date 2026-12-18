@@ -60,6 +60,18 @@ func NewEngine(c Config, key []byte) (*Engine, error) {
 	if len(key) < 32 {
 		return nil, errors.New("脱敏密钥无效")
 	}
+	c.ToolRestore = maps.Clone(c.ToolRestore)
+	if c.ToolRestore == nil && !c.RestoreTools {
+		c.ToolRestore = map[string]string{"USERNAME": "path", "WORKDIR": "restore"}
+	}
+	if c.ToolRestore != nil {
+		c.RestoreTools = false
+	}
+	for kind, mode := range c.ToolRestore {
+		if mode != "keep" && mode != "restore" && !(kind == "USERNAME" && mode == "path") {
+			return nil, errors.New("工具参数还原方式无效")
+		}
+	}
 	e := &Engine{config: c, key: append([]byte(nil), key...), allow: map[string]bool{}}
 	e.config.Actions = maps.Clone(c.Actions)
 	e.config.Rules = append([]Rule(nil), c.Rules...)
@@ -150,7 +162,7 @@ func (e *Engine) Begin(scope string) *Turn {
 	return &Turn{engine: e, scope: scope, dict: d, aliases: maps.Clone(d.aliases), values: maps.Clone(d.values), seen: map[string]bool{}, summary: Summary{Kinds: map[string]int{}}}
 }
 
-// RestoreTools 表示本轮是否允许恢复工具入参。
+// RestoreTools 表示本轮是否允许工具参数还原全部类型。
 func (t *Turn) RestoreTools() bool { return t.engine.config.RestoreTools }
 
 // Summary 返回本轮累计命中和未还原计数的快照。
@@ -177,9 +189,20 @@ func (t *Turn) Restore(s string) string {
 	})
 }
 
-// alias 对同一作用域和值产生稳定占位符；限制会话长期保留的映射数量和原值总量。
+// restrictAlias 同值命中多个类型时，已有映射只能收紧工具权限。
+func (t *Turn) restrictAlias(previous, kind string) bool {
+	if previous == "" {
+		return false
+	}
+	modes := t.engine.config.ToolRestore
+	old := modes[previous[2:len(previous)-19]]
+	next := modes[kind]
+	return old == "restore" && next != "restore" || old == "path" && next != "path" && next != "restore"
+}
+
+// alias 同一作用域内复用代号，权限收紧时保留旧代号的正文还原能力。
 func (t *Turn) alias(kind, v string) string {
-	if p := t.aliases[v]; p != "" {
+	if p := t.aliases[v]; p != "" && !t.restrictAlias(p, kind) {
 		return p
 	}
 	h := hmac.New(sha256.New, t.engine.key)
@@ -188,7 +211,7 @@ func (t *Turn) alias(kind, v string) string {
 	d := t.dict
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if previous := d.aliases[v]; previous != "" {
+	if previous := d.aliases[v]; previous != "" && !t.restrictAlias(previous, kind) {
 		p = previous
 	}
 	if x := d.values[p]; x != "" && x != v {
@@ -221,9 +244,9 @@ func (t *Turn) maskField(field, s string, path []string) string {
 	defer func() { t.summary.Micros += time.Since(start).Microseconds() }()
 	e := t.engine
 	hits := e.scan(s)
-	if e.config.Secrets && field != "" && !dummy(s) {
-		if k := fieldKind(field); k != "" && e.config.Actions[k] != "off" {
-			hits = append(hits, match{0, len(s), k, e.config.Actions[k]})
+	if field != "" && !dummy(s) {
+		if k, action := e.fieldRule(field, s); action != "off" {
+			hits = append(hits, match{0, len(s), k, action})
 		}
 	}
 	// 对同一文本中失去字段上下文的重复值，同一轮即生效。

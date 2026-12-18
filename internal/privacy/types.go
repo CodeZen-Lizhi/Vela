@@ -5,7 +5,9 @@ package privacy
 type Config struct {
 	// Enabled 控制新请求是否执行保护。
 	Enabled bool `json:"enabled"`
-	// RestoreTools 允许向客户端工具参数写回原值。
+	// ToolRestore 按代号类型指定工具还原策略，空表表示全部保留代号。
+	ToolRestore map[string]string `json:"toolRestore"`
+	// RestoreTools 兼容旧配置，仅在缺少逐项策略时生效。
 	RestoreTools bool `json:"restoreTools"`
 	// Secrets、Personal、Environment 分别启用凭据、个人及环境规则。
 	Secrets     bool `json:"secrets"`

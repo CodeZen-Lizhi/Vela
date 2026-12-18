@@ -193,3 +193,32 @@ func TestPrivacyEndpoints(t *testing.T) {
 		})
 	}
 }
+
+// TestToolPreview 比较本机模拟的云端文本和工具参数，拦截时没有可执行内容。
+func TestToolPreview(t *testing.T) {
+	s := new(VelaService)
+	c := privacy.Config{Environment: true, Secrets: true}
+	for _, path := range []string{`C:\Users\小明\商城系统\config.json`, "/Users/小明/商城系统/config.json", "/home/小明/商城系统/config.json"} {
+		text := path + "\n密码" + "为 " + "DemoOnly42"
+		result, err := s.PreviewPrivacy(c, text)
+		if err != nil || strings.Contains(result.Text, "小明") || strings.Contains(result.Text, "商城系统") || !strings.Contains(result.ToolText, path) || strings.Contains(result.ToolText, "DemoOnly42") || result.Summary.Hits != 3 {
+			t.Fatalf("路径或凭据策略不符 %v %v", err, result.Summary.Kinds)
+		}
+	}
+	c.ToolRestore = map[string]string{}
+	p, err := s.PreviewPrivacy(c, "/Users/小明/商城系统/file")
+	if err != nil || p.Text != p.ToolText {
+		t.Fatal("禁用还原失效")
+	}
+	c.ToolRestore["PASSWORD"] = "restore"
+	text := "密码" + "为 " + "DemoOnly42"
+	p, err = s.PreviewPrivacy(c, text)
+	if err != nil || p.Text == text || p.ToolText != text {
+		t.Fatal("指定类型还原失效")
+	}
+	c.Actions = map[string]string{"PASSWORD": "block"}
+	p, err = s.PreviewPrivacy(c, text)
+	if err != nil || !p.Summary.Blocked || p.ToolText != "" {
+		t.Fatal("拦截时不应模拟工具调用")
+	}
+}
