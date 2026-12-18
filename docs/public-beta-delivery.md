@@ -196,3 +196,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1` 941 项、隐私与应用包 race 测试 196 项、Svelte 0 错误/0 警告及安装器隔离测试均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过。
 
 候选目录：`.cache/release-beta27/source-20261218/build/release/0.1.0-beta.27/darwin-arm64/`、`.cache/release-beta27/source-20261218/build/release/0.1.0-beta.27/windows-amd64/`；公开下载校验记录：`.cache/release-beta27-public-20261218125625/`。未替换或重启日常 Vela，未执行原生自动更新安装；工具参数还原可能让命令或联网工具接触原值，权限边界随版本说明保留。macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
+
+## 应用更新自动发现（2026-12-18）
+
+用户反馈现有实现只能在进入“设置 → 常规 → 应用更新”后手动检查，要求应用自动发现可用版本。现调整为应用启动约 5 秒后检查一次，并每小时在后台复查；后台只更新可用版本状态，不下载、安装或重启。网络失败不把后台状态改成可见错误，已经发现的版本也不会被后续定时检查覆盖。手动检查继续保留；若后台检查正在执行，手动操作等待并复用同一次结果，不并发请求更新源。
+
+应用外壳持续同步宿主更新状态，并在侧栏“设置”入口显示“新版”，下载中和已校验待重启分别显示“下载中”和“待重启”；折叠侧栏保留蓝点，按钮的可访问名称包含版本号。设置页改为说明启动后和运行期间自动检查，下载与重启仍由用户确认。权威需求同步 Aether 总方案 R55。
+
+验证：`go test -race ./internal/updates -count=1` 11 项通过，覆盖后台周期发现、下载或重启边界、失败静默和手动检查复用后台结果；受影响桌面入口与应用测试通过，最终全仓 `go test ./... -count=1` 945 项、`go vet ./...`、6 项发布脚本测试、许可检查与 Svelte 0 错误/0 警告通过。`npm run build:web` 成功，保留既有大 chunk 提示。实际 Vela 页面以隔离更新状态验证 1200 与 820 宽度、设置页文案、展开和折叠侧栏提示；820px 下文档宽度等于视口，无横向溢出。证据位于 `output/playwright/auto-update-sidebar.png`、`auto-update-settings.png`、`auto-update-collapsed.png`、`auto-update-820.png`。本次实现未替换日常应用，随 `0.1.0-beta.28` 发布的结果另记。
