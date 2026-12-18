@@ -188,3 +188,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1` 932 项、记录与网关包 race 测试 164 项、Svelte 0 错误/0 警告及安装器隔离测试均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过。
 
 候选目录：`.cache/release-beta26/source-20261217/build/release/0.1.0-beta.26/darwin-arm64/`、`.cache/release-beta26/source-20261217/build/release/0.1.0-beta.26/windows-amd64/`；公开下载校验记录：`.cache/release-beta26-public-20261217232932/`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
+
+## v0.1.0-beta.27 发布（2026-12-18）
+
+按用户要求继续发布供应用内更新，沿用本机签名构建与 GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.27 。发布时间为北京时间 2026-12-18 12:56:22，draft=false、prerelease=true。标签源码为 `6dfe671e33972925936093e7cff553c0b862d85f`，包含按信息类型配置工具参数还原与旧配置迁移、凭据和环境信息识别优化、脱敏记录对照联动与复制，以及同时预览 AI 内容和本地工具内容的脱敏测试。从干净标签源码构建，未使用 allow-dirty。
+
+版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1` 941 项、隐私与应用包 race 测试 196 项、Svelte 0 错误/0 警告及安装器隔离测试均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过。
+
+候选目录：`.cache/release-beta27/source-20261218/build/release/0.1.0-beta.27/darwin-arm64/`、`.cache/release-beta27/source-20261218/build/release/0.1.0-beta.27/windows-amd64/`；公开下载校验记录：`.cache/release-beta27-public-20261218125625/`。未替换或重启日常 Vela，未执行原生自动更新安装；工具参数还原可能让命令或联网工具接触原值，权限边界随版本说明保留。macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
