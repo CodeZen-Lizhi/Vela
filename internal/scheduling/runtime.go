@@ -136,7 +136,7 @@ func (r *Runtime) Acquire(c Candidate) (*Attempt, error) {
 	return a, nil
 }
 
-// Finish 幂等释放实际准入，只有当前凭据和熔断代次的结果能够计分和写亲和。
+// Finish 幂等释放实际准入，只有当前凭据和健康代次的结果能够计分和写亲和。
 // 调用方应 defer Finish(Outcome{}) 覆盖取消等中性退出，并在完整终态时先调用 Finish(实际结果)。
 func (a *Attempt) Finish(outcome Outcome) {
 	a.once.Do(func() {
@@ -157,6 +157,10 @@ func (a *Attempt) Finish(outcome Outcome) {
 			}
 		}()
 		s.usage.inflight--
+		if r.released != nil {
+			close(r.released)
+			r.released = nil
+		}
 		ownsProbe := s.probe == a
 		if ownsProbe {
 			s.probe = nil
@@ -180,7 +184,7 @@ func (a *Attempt) Finish(outcome Outcome) {
 			r.remember(a.candidate, now)
 			return
 		}
-		if outcome.RateLimited || outcome.RetryAfterSet || outcome.RetryAfter > 0 {
+		if outcome.QuotaExhausted || outcome.RateLimited || outcome.RetryAfterSet || outcome.RetryAfter > 0 {
 			s.cooldown(outcome, now)
 		}
 		if outcome.Penalty < Light || outcome.Penalty > Unavailable {
@@ -215,16 +219,25 @@ func (a *Attempt) Finish(outcome Outcome) {
 			s.health.CircuitOpen = true
 			s.health.Generation++
 			s.health.NextProbe = now.Add(s.health.ProbeInterval)
+		} else if outcome.QuotaExhausted {
+			// 额度耗尽前已在途的成功不能提前解除冷却。
+			s.health.Generation++
 		}
 	})
 }
 
-// cooldown 继承旧版限流退避，保留更晚的已有冷却但不超过本次观察后 600 秒；调用方持锁。
+// cooldown 优先采用有效 Retry-After，缺失时额度错误等待一分钟，普通限流按次数退避；调用方持锁。
 func (s *keyState) cooldown(outcome Outcome, now time.Time) {
-	s.health.ConsecutiveRateLimits++
 	delay := outcome.RetryAfter
-	if delay < 0 || (delay == 0 && !outcome.RetryAfterSet) {
-		delay = time.Duration(min(60, 1<<min(6, s.health.ConsecutiveRateLimits-1))) * time.Second
+	if outcome.QuotaExhausted {
+		if delay <= 0 && !outcome.RetryAfterSet {
+			delay = time.Minute
+		}
+	} else {
+		s.health.ConsecutiveRateLimits++
+		if delay < 0 || (delay == 0 && !outcome.RetryAfterSet) {
+			delay = time.Duration(min(60, 1<<min(6, s.health.ConsecutiveRateLimits-1))) * time.Second
+		}
 	}
 	until := now.Add(min(delay, 600*time.Second))
 	s.health.CooldownUntil = maxTime(until, minTime(s.health.CooldownUntil, now.Add(600*time.Second)))

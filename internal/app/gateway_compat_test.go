@@ -47,6 +47,13 @@ func startCompatibilityGateway(t *testing.T, f *executionFixture) string {
 // compatibilityRequest 发送真实本机 HTTP 请求并读完正文，使用固定测试认证，不访问真实供应商。
 func compatibilityRequest(t *testing.T, base, path, body string, headers http.Header) (int, []byte) {
 	t.Helper()
+	status, data, _ := compatibilityResponse(t, base, path, body, headers)
+	return status, data
+}
+
+// compatibilityResponse 同时返回真实网关响应头，验证冷却提示只随最终失败交付。
+func compatibilityResponse(t *testing.T, base, path, body string, headers http.Header) (int, []byte, http.Header) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, "POST", base+path, strings.NewReader(body))
@@ -70,7 +77,7 @@ func compatibilityRequest(t *testing.T, base, path, body string, headers http.He
 	if err != nil {
 		t.Fatal(err)
 	}
-	return response.StatusCode, data
+	return response.StatusCode, data, response.Header
 }
 
 // TestGatewayCodexStandaloneContext 通过严格上游验收 HTTP/SSE 两条实际发送路径的首轮快照、图片及正常工具往返。
@@ -344,7 +351,14 @@ func TestRankedOutCandidatesKeepReasons(t *testing.T) {
 					lease.Finish(scheduling.Outcome{})
 				}
 			}()
-			_, err = f.execution.Executor.Execute(context.Background(), req, io.Discard)
+			result, err := f.execution.Executor.Execute(context.Background(), req, io.Discard)
+			wantStatus := http.StatusTooManyRequests
+			if kind == "cooldown" {
+				wantStatus = http.StatusServiceUnavailable
+			}
+			if result.Result.Status != wantStatus || result.Result.Outcome.RetryAfter <= 0 || result.Attempts != 0 {
+				t.Fatalf("本地准入响应错误 %+v", result)
+			}
 			if !errors.Is(err, scheduling.ErrNoCandidates) {
 				t.Fatalf("准入未拒绝: %v", err)
 			}
@@ -432,5 +446,50 @@ func TestCircuitDiagnosticFailureKeepsCommit(t *testing.T) {
 	result, err := f.execution.Executor.Execute(context.Background(), req, &out)
 	if err == nil || !result.Result.Committed || result.Attempts != 1 || out.String() != f.stream {
 		t.Fatalf("诊断失败改写执行结果: %+v %v", result, err)
+	}
+}
+
+// TestGatewayCapacityHeaders 验证真实上游限流、后续本地阻断和恢复建议，冷却中不重复出站。
+func TestGatewayCapacityHeaders(t *testing.T) {
+	f := newExecutionFixture(t)
+	f.handle = func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(429)
+		_, _ = io.WriteString(w, `{"error":{"code":"rate_limit_exceeded"}}`)
+	}
+	base := startCompatibilityGateway(t, f)
+	for _, want := range []int{429, 503} {
+		status, data, header := compatibilityResponse(t, base, f.request().Path, string(f.request().Body), nil)
+		if status != want || header.Get("Retry-After") != "30" {
+			t.Fatalf("响应 %d %s %s", status, header.Get("Retry-After"), data)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.calls) != 2 {
+		t.Errorf("冷却期间重复调用 %d", len(f.calls))
+	}
+}
+
+// TestGatewayQuotaTransfer 验证额度错误即使明确零秒也直接换 Key，成功响应不携带前次失败的冷却提示。
+func TestGatewayQuotaTransfer(t *testing.T) {
+	f := newExecutionFixture(t)
+	f.handle = func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		f.mu.Lock()
+		first := len(f.calls) == 1
+		f.mu.Unlock()
+		if first {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(402)
+			_, _ = io.WriteString(w, `{"error":{"code":"insufficient_quota"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+	}
+	status, data, header := compatibilityResponse(t, startCompatibilityGateway(t, f), f.request().Path, string(f.request().Body), nil)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if status != 200 || header.Get("Retry-After") != "" || len(f.calls) != 2 || f.calls[0] == f.calls[1] {
+		t.Fatalf("额度故障转移失败 %d %s，调用 %d 次", status, data, len(f.calls))
 	}
 }

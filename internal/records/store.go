@@ -12,6 +12,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,6 +51,8 @@ type Store struct {
 	zone      *time.Location
 	archive   *detailArchive
 	archiveMu sync.Mutex
+	// listCount 只缓存最近一组筛选的匹配数，记录写入或清理提交前失效。
+	listCount atomic.Pointer[recordCount]
 }
 
 // session 是一个逻辑请求的内存事实，HTTP 包装器在真实出站处附加尝试。
@@ -331,6 +334,7 @@ func (s *Store) saveSnapshot(ctx context.Context, r Record, final bool, number i
 			return err
 		}
 	}
+	s.listCount.Store(nil)
 	return tx.Commit()
 }
 
@@ -471,6 +475,7 @@ func (s *Store) Expire(ctx context.Context) error {
 	if err = pruneOptions(ctx, tx); err != nil {
 		return err
 	}
+	s.listCount.Store(nil)
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -520,6 +525,7 @@ func (s *Store) Cleanup(ctx context.Context, before int64) (int64, error) {
 	if err = pruneOptions(ctx, tx); err != nil {
 		return 0, err
 	}
+	s.listCount.Store(nil)
 	return count, tx.Commit()
 }
 

@@ -126,6 +126,7 @@ func (r *HTTPRunner) runSpecialized(ctx context.Context, c Candidate, req Execut
 			headers.Set("Content-Type", "text/event-stream")
 			w = &httpCommitWriter{destination: w, status: result.Status, headers: headers, respond: req.Response}
 		}
+		result.Outcome.RetryAfter, result.Outcome.RetryAfterSet = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
 		return forwardSSE(bounded, response.Body, w, req.Request.Protocol, result)
 	}
 	if response.StatusCode == http.StatusNoContent && req.Method == http.MethodDelete {
@@ -185,6 +186,7 @@ func (r *HTTPRunner) runSpecialized(ctx context.Context, c Candidate, req Execut
 	var document map[string]json.RawMessage
 	if json.Unmarshal(data, &document) != nil || document == nil || len(document["error"]) > 0 && string(document["error"]) != "null" {
 		result.Outcome = classifyHTTP(200, data)
+		result.Outcome.RetryAfter, result.Outcome.RetryAfterSet = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
 		if result.Outcome.Penalty == Neutral {
 			result.Outcome.Penalty = Heavy
 		}

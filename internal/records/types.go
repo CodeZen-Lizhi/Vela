@@ -260,6 +260,19 @@ type Option struct {
 	Label string `json:"label"`
 }
 
+// ListPage 是记录列表使用的轻量分页，仅提供匹配总数，不返回未计算的费用或用量。
+type ListPage struct {
+	// Records 不含正文，Total 为全部匹配数量，Before 固定翻页的插入顺序上界。
+	Records []Record `json:"records"`
+	Total   int64    `json:"total"`
+	Before  int64    `json:"before"`
+	// Models、Providers、Protocols、Types 为历史筛选选项，不局限当前页。
+	Models    []Option `json:"models"`
+	Providers []Option `json:"providers"`
+	Protocols []Option `json:"protocols"`
+	Types     []Option `json:"types"`
+}
+
 // Page 包含一次查询同一事务内的分页、摘要及筛选候选。
 type Page struct {
 	// Records 不含正文；Summary 覆盖整个匹配集合；Before 为数据库插入顺序快照。

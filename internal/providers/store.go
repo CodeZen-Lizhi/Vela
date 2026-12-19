@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -309,6 +310,8 @@ type keyBrief struct {
 	enabled bool
 	health  ProviderKeyHealthSnapshot
 	doc     keyDocument
+	// configured 表示有凭据；allModels 表示全模型权限。两者独立于临时冷却和熔断。
+	configured, allModels bool
 }
 
 // summarize 由供应商启停与它的全部 Key（按创建顺序）得出首选 Key 与健康汇总。
@@ -351,6 +354,20 @@ func summarize(enabled bool, keys []keyBrief) (*PreferredKey, ProviderHealth) {
 
 // Snapshot 读取供应商页需要的全部内容：供应商概览与表单默认值。
 func (s *Store) Snapshot(ctx context.Context) (ProviderSnapshot, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ProviderSnapshot{}, err
+	}
+	defer tx.Rollback()
+	snapshot, err := s.snapshot(ctx, tx, nil)
+	if err != nil {
+		return ProviderSnapshot{}, err
+	}
+	return snapshot, tx.Commit()
+}
+
+// snapshot 在同一只读事务汇总供应商与 Key，完整页面复用同一批 Key 文档计算关注事项。
+func (s *Store) snapshot(ctx context.Context, tx *sql.Tx, dashboard *ProviderDashboard) (ProviderSnapshot, error) {
 	snapshot := ProviderSnapshot{
 		Providers: []ProviderOverview{},
 		Defaults: ProviderDefaults{
@@ -365,11 +382,11 @@ func (s *Store) Snapshot(ctx context.Context) (ProviderSnapshot, error) {
 	}
 	// 数据库只有一个连接：先读完并关闭一个结果集，再发起下一条查询。
 	now := time.Now()
-	keys, err := s.keyBriefs(ctx)
+	keys, err := s.keyBriefs(ctx, tx)
 	if err != nil {
 		return snapshot, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT p.id,p.name,p.enabled,p.document FROM providers p JOIN scheduling_provider_order o ON o.provider_id=p.id ORDER BY p.enabled DESC,o.position,p.name")
+	rows, err := tx.QueryContext(ctx, "SELECT p.id,p.name,p.enabled,p.document FROM providers p JOIN scheduling_provider_order o ON o.provider_id=p.id ORDER BY p.enabled DESC,o.position,p.name")
 	if err != nil {
 		return snapshot, fmt.Errorf("读取供应商: %w", err)
 	}
@@ -386,6 +403,15 @@ func (s *Store) Snapshot(ctx context.Context) (ProviderSnapshot, error) {
 		}
 
 		preferred, health := summarize(enabled, keys[id])
+		if dashboard != nil && enabled {
+			// 关注事项沿用 Key 详情的优先级顺序，优先级相同时保留创建顺序。
+			slices.SortStableFunc(keys[id], func(left, right keyBrief) int { return cmp.Compare(left.doc.Priority, right.doc.Priority) })
+			for _, key := range keys[id] {
+				if key.enabled && key.configured {
+					dashboard.Keys[id] = append(dashboard.Keys[id], DashboardKey{ID: key.id, Name: key.doc.Name, Multiplier: key.doc.Multiplier, AllModels: key.allModels})
+				}
+			}
+		}
 		for _, key := range keys[id] {
 			until := key.health.CooldownUntil
 			if enabled && key.enabled && key.health.Score > 0 && !key.health.CircuitOpen &&
@@ -404,9 +430,9 @@ func (s *Store) Snapshot(ctx context.Context) (ProviderSnapshot, error) {
 	return snapshot, rows.Err()
 }
 
-// keyBriefs 按供应商分组读取全部 Key 的启停与文档，组内保持创建顺序；不读取密钥。
-func (s *Store) keyBriefs(ctx context.Context) (map[string][]keyBrief, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,provider_id, enabled,secret, document FROM provider_keys ORDER BY seq")
+// keyBriefs 按供应商分组读取全部 Key 的启停与文档，组内保持创建顺序；不解密调用凭据。
+func (s *Store) keyBriefs(ctx context.Context, tx *sql.Tx) (map[string][]keyBrief, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id,provider_id,enabled,secret,document,all_models FROM provider_keys ORDER BY seq")
 	if err != nil {
 		return nil, fmt.Errorf("读取上游 Key: %w", err)
 	}
@@ -417,7 +443,7 @@ func (s *Store) keyBriefs(ctx context.Context) (map[string][]keyBrief, error) {
 		var sealed []byte
 		// 没有调用结果可结算前，每把 Key 都是初始满分且可用。
 		brief := keyBrief{health: ProviderKeyHealthSnapshot{Score: initialKeyHealth, Available: true}}
-		if err = rows.Scan(&keyID, &providerID, &brief.enabled, &sealed, &data); err != nil {
+		if err = rows.Scan(&keyID, &providerID, &brief.enabled, &sealed, &data, &brief.allModels); err != nil {
 			return nil, err
 		}
 		if err = s.decodeDocument([]byte(data), &brief.doc); err != nil {
@@ -427,6 +453,7 @@ func (s *Store) keyBriefs(ctx context.Context) (map[string][]keyBrief, error) {
 			brief.health = s.healthLookup(keyID, executionVersion(sealed))
 			brief.health.Available = brief.health.Available && sealed != nil
 		}
+		brief.configured = sealed != nil
 		brief.id = keyID
 		result[providerID] = append(result[providerID], brief)
 	}

@@ -264,7 +264,10 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 		}
 	}
 	allCandidates := candidates
-	candidates = e.Runtime.Rank(policy, req.Request, candidates)
+	candidates, blocked, initialWait, err := e.Runtime.rankForAdmission(ctx, policy, req.Request, candidates)
+	if err != nil {
+		return result, err
+	}
 	if (req.PreviousResponseID != "" || compactionBound) && len(candidates) == 0 {
 		return result, ErrContinuation
 	}
@@ -296,12 +299,12 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 	}
 
 	lastErr := error(ErrNoCandidates)
-	for _, c := range candidates {
+	for index, c := range candidates {
 		attempts := c.Provider.Request.Attempts
 		if attempts == 0 {
 			attempts = 1
 		}
-		waited := time.Duration(0)
+		waited := initialWait
 		for n := 0; n < attempts; n++ {
 			if err = ctx.Err(); err != nil {
 				return result, err
@@ -316,7 +319,7 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 			}
 			attempt, acquireErr := e.Runtime.Acquire(c)
 			if acquireErr != nil {
-				// 等待只用于同Key重试间隙，不占用并发或探测资格，且每请求Key最多2秒。
+				// 同 Key 重试与初次准入共享两秒预算，不占用并发或探测资格。
 				if n > 0 && errors.Is(acquireErr, ErrCooldown) {
 					health := e.Runtime.Health(c.Key.ID, c.CredentialVersion)
 					delay := time.Until(health.CooldownUntil)
@@ -353,11 +356,15 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 				log.Printf("保存上游尝试结果失败: %v", recordErr)
 			}
 			attempt.Finish(outcome.Outcome)
-			if recordErr := records.AttemptProtection(attemptCtx, recordProtection(e.Runtime.Health(c.Key.ID, c.CredentialVersion))); recordErr != nil {
+			health := e.Runtime.Health(c.Key.ID, c.CredentialVersion)
+			if recordErr := records.AttemptProtection(attemptCtx, recordProtection(health)); recordErr != nil {
 				log.Printf("保存尝试保护状态失败: %v", recordErr)
 			}
 			result.Result = outcome
-			if e.Runtime.Health(c.Key.ID, c.CredentialVersion).CircuitOpen {
+			if !outcome.Outcome.RetryAfterSet && (outcome.Outcome.RateLimited || outcome.Outcome.QuotaExhausted) {
+				result.Result.Outcome.RetryAfter = max(0, time.Until(health.CooldownUntil))
+			}
+			if health.CircuitOpen {
 				if err := records.MarkCircuit(ctx, c.Key.ID, c.CredentialVersion); err != nil {
 					log.Printf("保存熔断来源失败: %v", err)
 				}
@@ -382,10 +389,19 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 			if outcome.Committed || !req.RetrySafe || req.PreviousResponseID != "" || !outcome.Retryable {
 				return result, lastErr
 			}
+			// 明确额度错误直接换目标。限流冷却时，有可用备用目标就不原地等待。
+			if outcome.Outcome.QuotaExhausted || (outcome.Outcome.RateLimited || outcome.Outcome.RetryAfter > 0) && e.Runtime.hasAvailable(candidates[index+1:]) {
+				break
+			}
 		}
 	}
 	if compactionBound && result.Attempts == 0 {
 		return result, ErrContinuation
+	}
+	if result.Attempts == 0 && len(candidates) == 0 {
+		result.Result = blocked
+	} else if result.Attempts == 0 && (errors.Is(lastErr, ErrConcurrency) || errors.Is(lastErr, ErrRPM) || errors.Is(lastErr, ErrCircuit) || errors.Is(lastErr, ErrCooldown)) {
+		result.Result = e.Runtime.admissionFailure(allCandidates)
 	}
 	return result, lastErr
 }

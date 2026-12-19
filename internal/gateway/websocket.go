@@ -177,7 +177,7 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 				if status < 400 {
 					status = 502
 				}
-				if errors.Is(runErr, scheduling.ErrNoCandidates) {
+				if result.Result.Status < 400 && errors.Is(runErr, scheduling.ErrNoCandidates) {
 					status = 503
 				}
 				active.Store(false)

@@ -24,7 +24,7 @@
   import {
     VelaService,
     events,
-    type Page,
+    type ListPage,
     type RecordsRecord,
     type Query,
   } from "$lib/generated/mygo";
@@ -49,6 +49,7 @@
     cache,
     date,
     emptyQuery,
+    mergeActiveRows,
     executionCounts,
     recordTarget,
   } from "./display";
@@ -63,7 +64,7 @@
   } = $props();
   /** q 是唯一查询草稿；result 是最后一次成功快照，失败不清空。 */
   let q = $state<Query>(emptyQuery()),
-    result = $state<Page | null>(null),
+    result = $state<ListPage | null>(null),
     range = $state("today"),
     openID = $state("");
   /** 页面生命周期、异步代次和刷新计时，离页后不回写旧结果。 */
@@ -76,7 +77,7 @@
   const realtimeStorageKey = "vela-records-realtime";
   let generation = 0,
     disposed = false,
-    ready = false,
+    ready = $state(false),
     refreshing = false,
     activeReading = false;
   /** 当前分页查询是否由实时轮询发起；关闭开关时只使这类查询失效。 */
@@ -87,9 +88,8 @@
   const clock = elapsedClock(() => Boolean(result?.records.some((row) => row.state === "active")));
   /** 总页数按后端匹配总数计算，空结果仍保留内部第一页。 */
   const pages = $derived(
-    Math.max(1, Math.ceil((result?.summary.total ?? 0) / q.size)),
+    Math.max(1, Math.ceil((result?.total ?? 0) / q.size)),
   );
-  const summary = $derived(result?.summary);
   const filterIdentity = $derived(
     JSON.stringify([
       q.search,
@@ -137,7 +137,7 @@
     } else query.start = 0;
     return query;
   }
-  /** 读取分页及摘要并登记成功查询的测量身份；实时查询可在关闭时失效，失败保留已有快照。 */
+  /** 读取分页及总数并登记成功查询的测量身份；实时查询可在关闭时失效，失败保留已有快照。 */
   async function load(reset = false, automatic = false): Promise<void> {
     if (!desktop || disposed) return;
     const request = query();
@@ -148,7 +148,7 @@
     loading = true;
     error = "";
     try {
-      const next = await VelaService.requestRecords(request);
+      const next = await VelaService.requestRecordList(request);
       if (disposed || version !== generation) return;
       result = next;
       columnIdentity = requestedColumns;
@@ -162,7 +162,7 @@
       }
     }
   }
-  /** 后续页只同步已展示活跃身份，不能被新请求挤动；摘要按相同快照重读。 */
+  /** 优先按身份更新展示行，可能影响筛选或发生清理时才按原快照重查分页。 */
   async function updateActive(): Promise<void> {
     if (
       !desktop ||
@@ -182,12 +182,16 @@
     try {
       const updates = await VelaService.activeRequestRecords(ids);
       if (disposed || version !== generation || !result) return;
-      if (!updates.length) return;
-      const snapshot = await VelaService.requestRecords(query());
+      const rows = mergeActiveRows(result.records, updates, q);
+      if (rows) {
+        result.records = rows;
+        return;
+      }
+      const snapshot = await VelaService.requestRecordList(query());
       if (disposed || version !== generation || !result) return;
       result = snapshot;
-      if (q.page > Math.max(1, Math.ceil(snapshot.summary.total / q.size))) {
-        q.page = Math.max(1, Math.ceil(snapshot.summary.total / q.size));
+      if (q.page > Math.max(1, Math.ceil(snapshot.total / q.size))) {
+        q.page = Math.max(1, Math.ceil(snapshot.total / q.size));
         await load();
       }
     } catch (cause) {
@@ -235,12 +239,13 @@
   $effect(() => {
     filterIdentity;
     if (!ready || !desktop) return;
+    const delay = generation === 0 ? 0 : 180;
     generation++;
     const timer = setTimeout(() => {
       q.page = 1;
       q.size = Number(pageSize);
       void load(true);
-    }, 180);
+    }, delay);
     return () => clearTimeout(timer);
   });
   onMount(() => {
@@ -252,7 +257,6 @@
       }
     }
     ready = true;
-    void load(true);
     const active = setInterval(() => {
       void updateActive();
     }, 1000);
@@ -359,7 +363,7 @@
         正在读取请求记录…
       </Empty.Root>{:else if result && !result.records.length}<Empty.Root>
         <Empty.Title>
-          {summary?.total
+          {result?.total
             ? "当前页没有记录"
             : filtered
               ? "没有匹配的请求记录"
@@ -469,7 +473,7 @@
     </div>
     <footer class="records-pagination list-footer">
       <div class="records-pagination-summary">
-        <span>共 {number(summary?.total)} 条</span>
+        <span>共 {number(result?.total)} 条</span>
       </div>
       <div class="records-pagination-controls">
         <div class="records-page-size">
@@ -492,8 +496,8 @@
           disabled={!desktop || loading || q.page <= 1}
           onclick={() => turn(q.page - 1)}><ChevronLeft /></Button
         >
-        <span class="records-page-count" role="status" aria-label={result ? `第 ${summary?.total ? q.page : 0} 页，共 ${summary?.total ? pages : 0} 页` : "等待读取页码"}>
-          {#if result}{summary?.total ? q.page : 0} / {summary?.total ? pages : 0}{:else}— / —{/if}
+        <span class="records-page-count" role="status" aria-label={result ? `第 ${result?.total ? q.page : 0} 页，共 ${result?.total ? pages : 0} 页` : "等待读取页码"}>
+          {#if result}{result?.total ? q.page : 0} / {result?.total ? pages : 0}{:else}— / —{/if}
         </span>
         <Button
           variant="ghost"

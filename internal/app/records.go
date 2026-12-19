@@ -24,6 +24,15 @@ func (s *VelaService) RequestRecords(ctx context.Context, q records.Query) (reco
 	return store.Query(ctx, q)
 }
 
+// RequestRecordList 供记录页读取筛选选项、当前页与匹配总数，跳过页面未使用的整组统计。
+func (s *VelaService) RequestRecordList(ctx context.Context, q records.Query) (records.ListPage, error) {
+	store, err := s.recordStore()
+	if err != nil {
+		return records.ListPage{}, err
+	}
+	return store.List(ctx, q)
+}
+
 // RequestRecord 返回按独立保留期限读取的上下游详情。
 func (s *VelaService) RequestRecord(ctx context.Context, id string) (records.Record, error) {
 	store, err := s.recordStore()

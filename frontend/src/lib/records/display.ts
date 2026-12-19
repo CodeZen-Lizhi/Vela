@@ -193,3 +193,17 @@ export function recordTarget(row: RecordsRecord): { providerName: string; keyNam
     keyName: [...new Set(blocked.map(candidate => candidate.keyName).filter(Boolean))].join("、") || row.keyName || "—",
   };
 }
+
+/** 只有本页成员与顺序确定不变时才替换活跃行。搜索、执行方式和供应商可能随尝试变化，交给后端按原快照复核。 */
+export function mergeActiveRows(rows: RecordsRecord[], updates: RecordsRecord[], q: Query): RecordsRecord[] | null {
+  if (q.search || q.providerId || q.executions.length) return null;
+  const byID = new Map(updates.map(row => [row.id, row]));
+  const next = rows.slice();
+  for (const [index, row] of rows.entries()) {
+    if (row.state !== "active") continue;
+    const updated = byID.get(row.id);
+    if (!updated || !matches(updated, q)) return null;
+    next[index] = updated;
+  }
+  return next;
+}

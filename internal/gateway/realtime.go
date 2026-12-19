@@ -79,13 +79,20 @@ func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.mu.Lock(); delete(s.webSocketClients, client); s.mu.Unlock(); close(client.done) }()
 	body, _ := json.Marshal(map[string]string{"model": model})
 	// Realtime 使用连接总期限，不套用聊天 SSE 的 StreamTotalMillis 空闲超时。
-	_, err = s.executor.Execute(ctx, scheduling.ExecutionRequest{
+	result, err := s.executor.Execute(ctx, scheduling.ExecutionRequest{
 		Request: scheduling.Request{Model: model, Protocol: "openai:realtime"},
 		Type:    "realtime", Method: http.MethodGet, Path: "/v1/realtime?" + query.Encode(),
 		Body: body, Headers: clientHeaders(r.Header), Realtime: conn,
 		RetrySafe: true, Principal: requestPrincipal(r),
 	}, io.Discard)
 	if err != nil && ctx.Err() == nil {
-		_ = sendSocketError(ctx, conn, http.StatusBadGateway, "realtime_error", "Realtime 连接未完成，请检查模型权限与上游状态")
+		status := result.Result.Status
+		if status < 400 || status > 599 {
+			status = http.StatusBadGateway
+			if errors.Is(err, scheduling.ErrNoCandidates) {
+				status = http.StatusServiceUnavailable
+			}
+		}
+		_ = sendSocketError(ctx, conn, status, "realtime_error", "Realtime 连接未完成，请检查模型权限与上游状态")
 	}
 }

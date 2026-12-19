@@ -375,8 +375,6 @@ func webSocketFailure(data []byte) (int, []byte) {
 				status = 401
 			case "permission_error":
 				status = 403
-			case "insufficient_quota", "credit_balance_too_low", "billing_hard_limit_reached":
-				status = 402
 			case "rate_limit_error", "rate_limit_exceeded":
 				status = 429
 			case "server_error", "api_error":
@@ -384,6 +382,9 @@ func webSocketFailure(data []byte) (int, []byte) {
 			case "overloaded_error", "server_overloaded":
 				status = 503
 			}
+		}
+		if quotaError(envelope.Code, envelope.Type) {
+			status = http.StatusPaymentRequired
 		}
 	}
 	body, _ := json.Marshal(map[string]json.RawMessage{"error": raw})

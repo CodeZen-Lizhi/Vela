@@ -44,6 +44,11 @@ type rankScope struct {
 func (r *Runtime) Rank(policy SchedulingPolicy, req Request, candidates []Candidate) []Candidate {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.rankLocked(policy, &req, candidates)
+}
+
+// rankLocked 在锁内排序，并为等待后重新排序保留同一次请求的顺序。
+func (r *Runtime) rankLocked(policy SchedulingPolicy, req *Request, candidates []Candidate) []Candidate {
 	if policy.Revision < r.revision || policy.Strategy.Validate() != nil {
 		return []Candidate{}
 	}

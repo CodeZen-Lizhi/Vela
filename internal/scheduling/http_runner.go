@@ -230,7 +230,9 @@ func (r *HTTPRunner) Run(ctx context.Context, c Candidate, req ExecutionRequest,
 		_ = json.Unmarshal(data, &completion)
 	}
 	if !validJSONTerminal(req.Request.Protocol, data) || compaction && (len(result.compactions) == 0 || completion.Status != "" && completion.Status != "completed") {
-		result.Outcome = classifyHTTP(200, data)
+		failure := classifyHTTP(200, data)
+		failure.RetryAfter, failure.RetryAfterSet = result.Outcome.RetryAfter, result.Outcome.RetryAfterSet
+		result.Outcome = failure
 		if result.Outcome.Penalty == Neutral {
 			result.Outcome.Penalty = Heavy
 		}
@@ -265,6 +267,17 @@ func upstreamConnectionError(cause error, secret string) error {
 	return fmt.Errorf("上游连接失败：%s", detail)
 }
 
+// quotaError 只接受协议错误码或错误类型明确声明的额度故障，普通 402 和错误描述不足以证明额度耗尽。
+func quotaError(code, kind string) bool {
+	for _, value := range []string{code, kind} {
+		switch value {
+		case "insufficient_quota", "credit_balance_too_low", "billing_hard_limit_reached":
+			return true
+		}
+	}
+	return false
+}
+
 // classifyHTTP 只读取顶层错误信封，不把生成文字中的错误码当作凭据失效证明。
 func classifyHTTP(status int, data []byte) Outcome {
 	if status == http.StatusProxyAuthRequired {
@@ -272,20 +285,23 @@ func classifyHTTP(status int, data []byte) Outcome {
 	}
 	var body struct {
 		Error *struct {
-			Code   json.RawMessage `json:"code"`
-			Type   string          `json:"type"`
-			Status string          `json:"status"`
+			// 错误码、类型、状态可能为数字，只有字符串参与协议分类。
+			Code   any `json:"code"`
+			Type   any `json:"type"`
+			Status any `json:"status"`
 		} `json:"error"`
 	}
-	_ = json.Unmarshal(data, &body)
-	if body.Error != nil {
-		var code string
-		_ = json.Unmarshal(body.Error.Code, &code)
-		if code == "" {
-			code = body.Error.Type
+	if json.Unmarshal(data, &body) == nil && body.Error != nil {
+		code, _ := body.Error.Code.(string)
+		kind, _ := body.Error.Type.(string)
+		if quotaError(code, kind) {
+			return Outcome{Penalty: Heavy, QuotaExhausted: true}
 		}
 		if code == "" {
-			code = body.Error.Status
+			code = kind
+		}
+		if code == "" {
+			code, _ = body.Error.Status.(string)
 		}
 		switch code {
 		case "RESOURCE_EXHAUSTED", "rate_limit_exceeded", "rate_limit_error", "concurrency_limit_exceeded", "too_many_concurrent_requests", "overloaded_error", "server_overloaded":

@@ -48,7 +48,7 @@ const (
 	Neutral Penalty = iota
 	// Light 基础扣 1 分，用于超时、明确限流和临时不可用。
 	Light
-	// Heavy 基础扣 2 分，用于传输、协议、一般 5xx 和未经确认的 401/403。
+	// Heavy 基础扣 2 分，用于传输、协议、一般 5xx 和未确认凭据归属的 401～403 等错误。
 	Heavy
 	// Unavailable 只用于已验证属于当前凭据的失效、停用或额度耗尽，直接归零。
 	Unavailable
@@ -62,6 +62,8 @@ type Outcome struct {
 	Penalty Penalty
 	// RateLimited 表示明确限流，无 RetryAfter 时使用本地 1、2、4…60 秒退避。
 	RateLimited bool
+	// QuotaExhausted 表示上游明确返回额度错误，不能据此确认当前凭据永久失效。
+	QuotaExhausted bool
 	// RetryAfterSet 区分有效 Retry-After: 0 和未提供；正 RetryAfter 无需另设该值。
 	RetryAfterSet bool
 	// RetryAfter 是已解析有效的等待时长，正值触发冷却，最多 600 秒。
@@ -76,7 +78,7 @@ var (
 	ErrConcurrency = errors.New("上游 Key 已达到并发上限")
 	// ErrRPM 表示整 Key 最近一分钟的准入次数已达到上限。
 	ErrRPM = errors.New("上游 Key 已达到 RPM 上限")
-	// ErrCooldown 表示整 Key 仍处于限流冷却。
+	// ErrCooldown 表示整 Key 仍处于冷却。
 	ErrCooldown = errors.New("上游 Key 正在冷却")
 	// ErrCircuit 表示熔断尚未到期或恢复试探已由其他真实请求占用。
 	ErrCircuit = errors.New("上游 Key 正在熔断或试探中")
@@ -90,7 +92,7 @@ type KeyHealth struct {
 	ConsecutiveFailures int `json:"consecutiveFailures"`
 	// CircuitOpen 表示零分熔断，时间到期仍不自动恢复分数。
 	CircuitOpen bool `json:"circuitOpen"`
-	// Generation 是熔断代次，阻止旧代次尝试覆盖新状态。
+	// Generation 是健康代次，阻止旧代次尝试覆盖新状态。
 	Generation uint64 `json:"generation"`
 	// ProbeInterval 是当前熔断等待间隔，单位为纳秒。
 	ProbeInterval time.Duration `json:"probeInterval"`
@@ -120,6 +122,10 @@ type HealthRecord struct {
 type Runtime struct {
 	// mu 保护状态、亲和和请求序号，避免检查与实际取得资格分离。
 	mu sync.Mutex
+	// waiting 是正在短时等待准入的请求数，由 mu 保护。
+	waiting int
+	// released 是并发名额释放通知，由等待方按需创建，结算时在锁内关闭。
+	released chan struct{}
 	// healthChanged 在锁外通知宿主重读已变化的 Key 健康状态。
 	healthChanged func(string)
 	// now 使用真实时钟，包内测试可替换以验证时间边界。
@@ -143,7 +149,7 @@ type Attempt struct {
 	candidate Candidate
 	// state 是准入时的凭据状态，替换后仅释放旧状态资源。
 	state *keyState
-	// generation 是准入时熔断代次。
+	// generation 是准入时健康代次。
 	generation uint64
 	// probe 表示本尝试持有恢复试探资格。
 	probe bool

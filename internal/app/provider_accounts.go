@@ -105,3 +105,12 @@ func (s *VelaService) RefreshReusedProviderKeys(ctx context.Context, providerID 
 	}
 	return a.RefreshReusedProviderKeys(ctx, providerID)
 }
+
+// ProviderDashboard 单次读取供应商列表与总览关注项需要的本地数据，不发起上游请求。
+func (s *VelaService) ProviderDashboard(ctx context.Context) (providers.ProviderDashboard, error) {
+	a, err := s.accountManager()
+	if err != nil {
+		return providers.ProviderDashboard{}, err
+	}
+	return a.Dashboard(ctx)
+}

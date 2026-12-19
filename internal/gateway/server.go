@@ -437,7 +437,16 @@ func finishHTTP(w http.ResponseWriter, r *http.Request, output io.Writer, result
 			status = http.StatusBadGateway
 		}
 	}
-	writeClientErrorTo(w, r, output, status, "upstream_error", err.Error())
+	outcome := result.Result.Outcome
+	if outcome.RetryAfterSet || outcome.RetryAfter > 0 {
+		seconds := (outcome.RetryAfter + time.Second - 1) / time.Second
+		w.Header().Set("Retry-After", fmt.Sprint(int64(seconds)))
+	}
+	code := "upstream_error"
+	if status == http.StatusTooManyRequests {
+		code = "rate_limit_exceeded"
+	}
+	writeClientErrorTo(w, r, output, status, code, err.Error())
 }
 
 // messages 接收原生 Anthropic Messages，不将请求转换为其他协议。

@@ -290,6 +290,41 @@ export interface Create {
   pricing: Pricing;
 }
 
+/** DashboardAccount 只保留列表所需的余额和查询方式，不返回账户连接信息。 */
+export interface DashboardAccount {
+  /** Mode 为空表示未配置；Amount 为原币种余额，nil 表示未知。 */
+  mode: string;
+  amount: number | null;
+  /** Currency 原币种；Status 为最近余额查询状态。 */
+  currency: string;
+  status: QueryStatus;
+}
+
+/** DashboardKey 提供计算关注事项所需的 Key 身份和倍率。 */
+export interface DashboardKey {
+  /** ID、Name 为 Key 身份及名称；Multiplier 为空时未知，AllModels 为全部模型模式。 */
+  id: string;
+  name: string;
+  multiplier: number | null;
+  allModels: boolean;
+}
+
+/** DashboardModel 提供筛选、搜索及关注事项展示所需的关联模型字段。 */
+export interface DashboardModel {
+  /** ModelID、ModelName、Name 分别为稳定身份、请求名和显示名；Enabled 为关联启停状态。 */
+  modelId: string;
+  modelName: string;
+  name: string;
+  enabled: boolean;
+}
+
+/** DashboardQuery 只展示倍率来源与同步状态，不读取 Key 的查询凭据。 */
+export interface DashboardQuery {
+  /** MultiplierSource 为手动或上游；MultiplierStatus 为最近倍率同步状态。 */
+  multiplierSource: string;
+  multiplierStatus: QueryStatus;
+}
+
 /** Edit 仅开放显示名称及价格，不接受调用方改写来源、身份或修改保护标记。 */
 export interface Edit {
   /** SkipPricing 由用户明确确认暂不补齐基础价格，保留已知单价。 */
@@ -383,6 +418,19 @@ export interface KeyOption {
   /** Value 是 Key 稳定身份；Label 为名称，停用对象可主动诊断。 */
   value: string;
   label: string;
+}
+
+/** ListPage 是记录列表使用的轻量分页，仅提供匹配总数，不返回未计算的费用或用量。 */
+export interface ListPage {
+  /** Records 不含正文，Total 为全部匹配数量，Before 固定翻页的插入顺序上界。 */
+  records: RecordsRecord[];
+  total: number;
+  before: number;
+  /** Models、Providers、Protocols、Types 为历史筛选选项，不局限当前页。 */
+  models: Option[];
+  providers: Option[];
+  protocols: Option[];
+  types: Option[];
 }
 
 /** Mode 表示 fast、priority 或 ultrafast 模式；倍率与显式价格二选一。 */
@@ -723,6 +771,24 @@ export interface ProviderAccountValidation {
   id: string;
   /** Balance 为本次草稿查询结果，不代表已写入正式账户。 */
   balance: AccountBalance;
+}
+
+/** ProviderDashboard 是列表与总览共用的本地快照，附属数据以所属供应商或 Key 的稳定身份索引。 */
+export interface ProviderDashboard {
+  /** Snapshot 保持与简版供应商概览相同的顺序、健康及首选 Key 规则。 */
+  snapshot: ProviderSnapshot;
+  /** Accounts 只返回余额展示信息和接入方式，未配置时缺省。 */
+  accounts: Record<string, DashboardAccount>;
+  /** AccountErrors 单项读取失败时按供应商记录，列表仍可保留前次余额。 */
+  accountErrors: Record<string, string>;
+  /** Models 包含启用和停用的关联模型，未关联时缺省。 */
+  models: Record<string, DashboardModel[]>;
+  /** Keys 包含各供应商下启用且已配置凭据的 Key，不含凭据或掩码。 */
+  keys: Record<string, DashboardKey[]>;
+  /** Permissions 仅记录指定权限模式的模型身份，指定空集合不等于全部模型。 */
+  permissions: Record<string, string[]>;
+  /** Queries 按 Key 返回已配置的倍率同步来源与状态，缺省时为手动。 */
+  queries: Record<string, DashboardQuery>;
 }
 
 /** ProviderDefaults 是表单占位文字、预填值和“当前生效值”提示使用的默认值，由本模块唯一定义。 */
@@ -1610,6 +1676,10 @@ export const VelaService = {
   providerAccount(providerID: string): Promise<ProviderAccount> {
     return call("VelaService.ProviderAccount", providerID);
   },
+  /** ProviderDashboard 单次读取供应商列表与总览关注项需要的本地数据，不发起上游请求。 */
+  providerDashboard(): Promise<ProviderDashboard> {
+    return call("VelaService.ProviderDashboard");
+  },
   /** ProviderKeyModelPermissions 读取 Key 的全部或指定权限，明确区分指定零个。 */
   providerKeyModelPermissions(keyID: string): Promise<ProviderModelPermissions> {
     return call("VelaService.ProviderKeyModelPermissions", keyID);
@@ -1665,6 +1735,10 @@ export const VelaService = {
   /** RequestRecord 返回按独立保留期限读取的上下游详情。 */
   requestRecord(id: string): Promise<RecordsRecord> {
     return call("VelaService.RequestRecord", id);
+  },
+  /** RequestRecordList 供记录页读取筛选选项、当前页与匹配总数，跳过页面未使用的整组统计。 */
+  requestRecordList(q: Query): Promise<ListPage> {
+    return call("VelaService.RequestRecordList", q);
   },
   /** RequestRecords 返回数据库内筛选、分页与整组摘要，不向前端加载全部历史。 */
   requestRecords(q: Query): Promise<Page> {

@@ -261,7 +261,7 @@ func TestWebSocketWarmupAndAuthRefresh(t *testing.T) {
 	}
 }
 
-// TestWebSocketReplayBoundary 验证握手前 503 可换 Key，而 response.created 已公开响应 ID 后断开绝不重放。
+// TestWebSocketReplayBoundary 验证握手收到 503 过载时立即换 Key，而 response.created 已公开响应 ID 后断开绝不重放。
 func TestWebSocketReplayBoundary(t *testing.T) {
 	for _, committed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "handshake-retry", true: "created-no-replay"}[committed], func(t *testing.T) {
@@ -303,7 +303,10 @@ func TestWebSocketReplayBoundary(t *testing.T) {
 			defer f.mu.Unlock()
 			want := 1
 			if !committed {
-				want = 3
+				want = 2
+				if len(f.calls) == 2 && f.calls[0] == f.calls[1] {
+					t.Fatal("有可用备用 Key 时不应等待原 Key 冷却")
+				}
 			}
 			if len(f.calls) != want {
 				t.Fatalf("重放边界错误: calls=%d want=%d", len(f.calls), want)

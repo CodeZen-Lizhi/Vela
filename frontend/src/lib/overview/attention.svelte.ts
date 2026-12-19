@@ -1,5 +1,5 @@
 import { formatUSD } from "../currency.js";
-import { events, VelaService, type AttentionSettings, type ProviderKey } from "$lib/generated/mygo";
+import { events, VelaService, type AttentionSettings, type DashboardKey, type VerificationReport } from "$lib/generated/mygo";
 import { isMyGo } from "mygo-runtime";
 import { errorMessage } from "$lib/settings/sections";
 import { time as verificationTime } from "$lib/verification/display";
@@ -68,25 +68,34 @@ function filterItems(items: AttentionItem[], preferences: AttentionSettings): At
 
 /** 读取启用调用链和当前结果，首次倍率只建基线，检测到变化时记录时间；未知、停用或删除后清除该身份。 */
 export async function refreshAttention(): Promise<void> {
-  const [settings, snapshot, verification] = await Promise.all([VelaService.settings(), VelaService.providers(), VelaService.verification()]);
+  const [settings, dashboard, verification] = await Promise.all([VelaService.settings(), VelaService.providerDashboard(), VelaService.verification()]);
+  const snapshot = dashboard.snapshot;
+  const latestReports = new Map<string, VerificationReport>();
+  for (const report of verification.reports) {
+    const id = JSON.stringify([report.target.providerId, report.target.keyId, report.target.modelId]);
+    const latest = latestReports.get(id);
+    if (!latest || report.time > latest.time) latestReports.set(id, report);
+  }
   const items: AttentionItem[] = [];
   const next: Tracker = { rates: {}, changes: {} };
-  const knownKeys: { key: ProviderKey; path: string }[] = [];
+  const knownKeys: { key: DashboardKey; providerID: string; path: string }[] = [];
   let ready = false;
   for (const summary of snapshot.providers.filter(item => item.provider.enabled)) {
     const provider = summary.provider;
-    const [keys, models, account] = await Promise.all([VelaService.providerKeys(provider.id), VelaService.providerModels(provider.id), VelaService.providerAccount(provider.id)]);
+    const keys = dashboard.keys[provider.id] ?? [];
+    const models = (dashboard.models[provider.id] ?? []).filter(model => model.enabled);
     const active = [];
-    for (const key of keys.filter(key => key.enabled && key.hasSecret)) {
-      const permissions = key.allModels ? null : await VelaService.providerKeyModelPermissions(key.id);
-      const permitted = models.filter(model => model.enabled && (key.allModels || permissions?.modelIds.includes(model.modelId)));
+    for (const key of keys) {
+      const permissions = key.allModels ? null : new Set(dashboard.permissions[key.id] ?? []);
+      const permitted = permissions ? models.filter(model => permissions.has(model.modelId)) : models;
       if (permitted.length) active.push({ key, models: permitted });
     }
     if (!active.length) continue;
     ready = true;
-    const balance = account.balance;
+    if (dashboard.accountErrors[provider.id]) throw new Error(dashboard.accountErrors[provider.id]);
+    const balance = dashboard.accounts[provider.id];
     // 美元阈值不能直接比较人民币或积分，保持原币种事实。
-    if (balance.amount !== null && balance.currency === "USD" && balance.amount < settings.attention.balanceThreshold) {
+    if (balance && balance.amount !== null && balance.currency === "USD" && balance.amount < settings.attention.balanceThreshold) {
       items.push({ id: `balance:${provider.id}`, kind: "balance", path: provider.name, title: "供应商余额不足", detail: `余额 ${formatUSD(balance.amount)} · 低于 ${formatUSD(settings.attention.balanceThreshold)}` });
     }
     if (summary.health.state !== "normal") {
@@ -95,17 +104,17 @@ export async function refreshAttention(): Promise<void> {
     }
     for (const { key, models } of active) {
       const path = `${provider.name} / ${key.name}`;
-      knownKeys.push({ key, path });
+      knownKeys.push({ key, path, providerID: provider.id });
       for (const model of models) {
-        const latest = verification.reports.filter(report => report.target.providerId === provider.id && report.target.keyId === key.id && report.target.modelId === model.modelId).sort((a, b) => b.time - a.time)[0];
+        const latest = latestReports.get(JSON.stringify([provider.id, key.id, model.modelId]));
         // 关注项只显示报告完成时间；通用置信度说明属于报告诊断，不重复到总览。
         if (latest?.conclusion === "difference" && latest.state === "complete") items.push({ id: `difference:${latest.id}`, kind: "difference", path: `${path} / ${model.name}`, title: "模型验证存在差异", detail: `最近检测 ${latest.time ? verificationTime(latest.time) : "时间未知"}` });
       }
     }
   }
-  for (const { key, path } of knownKeys) {
+  for (const { key, path, providerID } of knownKeys) {
     if (key.multiplier === null) continue;
-    const id = JSON.stringify([key.providerId, key.id]);
+    const id = JSON.stringify([providerID, key.id]);
     next.rates[id] = key.multiplier;
     const before = tracker.rates[id];
     const change = before !== undefined && before !== key.multiplier ? { id: crypto.randomUUID(), before, after: key.multiplier, detectedAt: Date.now() } : tracker.changes[id];

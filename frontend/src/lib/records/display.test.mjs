@@ -50,3 +50,19 @@ test("请求体大小与网络阶段耗时区分实际值和未采集值", async
   assert.equal(duration(0), "0 ms");
   assert.equal(duration(null), "—");
 });
+
+/** 活跃行可乱序收尾，筛选条件可能变化或行已清理时，交回原快照查询。 */
+test("活跃请求按身份收尾，保留页内顺序与历史行", async () => {
+  const { mergeActiveRows } = await import("./display.ts");
+  const rows = [{ id: "a", state: "active" }, { id: "b", state: "success" }, { id: "c", state: "active" }];
+  const updates = [{ id: "c", state: "active" }, { id: "a", state: "success", standardCost: 1.2 }];
+  const q = emptyQuery();
+  const next = mergeActiveRows(rows, updates, q);
+  assert.deepEqual(next, [updates[1], rows[1], updates[0]]);
+  assert.equal(next[1], rows[1]);
+  assert.equal(rows[0].state, "active");
+  assert.equal(mergeActiveRows(rows, [], q), null);
+  for (const filter of [{ states: ["active"] }, { providerId: "p" }, { executions: ["retry"] }, { search: "abc" }]) {
+    assert.equal(mergeActiveRows(rows, updates, { ...q, ...filter }), null);
+  }
+});

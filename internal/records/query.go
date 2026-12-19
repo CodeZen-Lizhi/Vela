@@ -77,6 +77,25 @@ func conditions(q Query) (string, []any, error) {
 
 // Query 在只读事务取得摘要和分页，并按历史价格补充标准费用；正文不进入列表，Before 支持稳定阅读。
 func (s *Store) Query(ctx context.Context, q Query) (Page, error) {
+	return s.queryPage(ctx, q, true)
+}
+
+// List 读取列表展示所需的总数与分页数据，保留 Query 的完整统计契约。
+func (s *Store) List(ctx context.Context, q Query) (ListPage, error) {
+	page, err := s.queryPage(ctx, q, false)
+	return ListPage{Records: page.Records, Total: page.Summary.Total, Before: page.Before, Models: page.Models, Providers: page.Providers, Protocols: page.Protocols, Types: page.Types}, err
+}
+
+// recordCount 以完整 SQL 条件与绑定值（含快照上界）识别同一筛选，翻页不改变总数。
+type recordCount struct {
+	// where 和 args 来自本次查询，写入后只读；total 为整组匹配数。
+	where string
+	args  []any
+	total int64
+}
+
+// queryPage 在同一只读事务读取快照边界、统计与分页，列表模式跳过未展示的聚合。
+func (s *Store) queryPage(ctx context.Context, q Query, fullSummary bool) (Page, error) {
 	page := Page{Records: []Record{}, Models: []Option{}, Providers: []Option{}, Protocols: []Option{}, Types: []Option{}}
 	if q.Page == 0 {
 		q.Page = 1
@@ -87,8 +106,17 @@ func (s *Store) Query(ctx context.Context, q Query) (Page, error) {
 	if q.Page < 1 || q.Page > 100001 || !slices.Contains([]int{10, 20, 50, 100}, q.Size) {
 		return page, errors.New("分页参数无效")
 	}
+	days, err := s.Retention(ctx, false)
+	if err != nil {
+		return page, err
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
 	if q.Before == 0 {
-		if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(rowid),0) FROM request_records`).Scan(&q.Before); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(rowid),0) FROM request_records`).Scan(&q.Before); err != nil {
 			return page, err
 		}
 	}
@@ -97,27 +125,30 @@ func (s *Store) Query(ctx context.Context, q Query) (Page, error) {
 	if err != nil {
 		return page, err
 	}
-	where += " AND (ended_at=0 OR ended_at>?)"
-	days, err := s.Retention(ctx, false)
-	if err != nil {
+	cutoff := retentionDeadline(s, days)
+	// 先利用结束时间部分索引确认是否需要逐行检查期限；正常情况下按时间索引覆盖分页和计数。
+	var expired bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM request_records WHERE ended_at>0 AND ended_at<=?)`, cutoff).Scan(&expired); err != nil {
 		return page, err
 	}
-	args = append(args, retentionDeadline(s, days))
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return page, err
+	if expired {
+		where += " AND (ended_at=0 OR ended_at>?)"
+		args = append(args, cutoff)
 	}
-	defer tx.Rollback()
-	sqlSummary := `SELECT COUNT(*),COALESCE(SUM(state='active'),0),COALESCE(SUM(state='success'),0),COALESCE(SUM(state='failed'),0),COALESCE(SUM(state='local'),0),
- COALESCE(SUM(CASE WHEN state!='active' THEN input_context+output_tokens END),0),
- COALESCE(SUM(CASE WHEN state!='active' THEN input_context END),0),
- COALESCE(SUM(CASE WHEN state!='active' THEN cache_read END),0),
- COALESCE(SUM(CASE WHEN state!='active' THEN cost END),0),
- COALESCE(SUM(state NOT IN('active','local') AND usage_known=0),0),
- COALESCE(SUM(state NOT IN('active','local') AND cost IS NULL),0),
- COALESCE(AVG(CASE WHEN ended_at>0 THEN duration_ms END),0),COALESCE(SUM(ended_at>0),0) FROM request_records WHERE ` + where
-	a := &page.Summary
-	err = tx.QueryRowContext(ctx, sqlSummary, args...).Scan(&a.Total, &a.Active, &a.Success, &a.Failed, &a.Local, &a.Tokens, &a.InputContext, &a.CacheRead, &a.Cost, &a.UnknownUsage, &a.UnknownCost, &a.AverageMillis, &a.Timed)
+	if fullSummary {
+		err = readSummary(ctx, tx, where, args, &page.Summary)
+	} else {
+		// 宿主 SQLite 单连接使本事务与写入串行；其他连接池不跨事务复用结果。
+		cacheable := !expired && s.db.Stats().MaxOpenConnections == 1
+		if last := s.listCount.Load(); cacheable && last != nil && last.where == where && slices.Equal(last.args, args) {
+			page.Summary.Total = last.total
+		} else {
+			err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM request_records WHERE `+where, args...).Scan(&page.Summary.Total)
+			if err == nil && cacheable {
+				s.listCount.Store(&recordCount{where: where, args: args, total: page.Summary.Total})
+			}
+		}
+	}
 	if err != nil {
 		return page, err
 	}
@@ -127,19 +158,10 @@ func (s *Store) Query(ctx context.Context, q Query) (Page, error) {
 		return page, err
 	}
 	for rows.Next() {
-		var raw string
-		var record Record
-		if err = rows.Scan(&raw); err == nil {
-			err = json.Unmarshal([]byte(raw), &record)
-		}
-		if err != nil {
+		record, readErr := scanListRecord(rows)
+		if readErr != nil {
+			err = readErr
 			break
-		}
-		if record.State != "active" {
-			metrics := overviewMetrics(record)
-			if metrics.UnknownStandard == 0 {
-				record.StandardCost = &metrics.StandardCost
-			}
 		}
 		page.Records = append(page.Records, record)
 	}
@@ -176,6 +198,38 @@ func (s *Store) Query(ctx context.Context, q Query) (Page, error) {
 	}
 
 	return page, tx.Commit()
+}
+
+// readSummary 仅在调用方需要整组用量、费用与状态时执行聚合。
+func readSummary(ctx context.Context, tx *sql.Tx, where string, args []any, a *Summary) error {
+	sqlSummary := `SELECT COUNT(*),COALESCE(SUM(state='active'),0),COALESCE(SUM(state='success'),0),COALESCE(SUM(state='failed'),0),COALESCE(SUM(state='local'),0),
+ COALESCE(SUM(CASE WHEN state!='active' THEN input_context+output_tokens END),0),
+ COALESCE(SUM(CASE WHEN state!='active' THEN input_context END),0),
+ COALESCE(SUM(CASE WHEN state!='active' THEN cache_read END),0),
+ COALESCE(SUM(CASE WHEN state!='active' THEN cost END),0),
+ COALESCE(SUM(state NOT IN('active','local') AND usage_known=0),0),
+ COALESCE(SUM(state NOT IN('active','local') AND cost IS NULL),0),
+ COALESCE(AVG(CASE WHEN ended_at>0 THEN duration_ms END),0),COALESCE(SUM(ended_at>0),0) FROM request_records WHERE ` + where
+	return tx.QueryRowContext(ctx, sqlSummary, args...).Scan(&a.Total, &a.Active, &a.Success, &a.Failed, &a.Local, &a.Tokens, &a.InputContext, &a.CacheRead, &a.Cost, &a.UnknownUsage, &a.UnknownCost, &a.AverageMillis, &a.Timed)
+}
+
+// scanListRecord 让活跃行收尾与整页查询按相同历史价格补充标准费用。
+func scanListRecord(rows *sql.Rows) (Record, error) {
+	var raw []byte
+	var record Record
+	if err := rows.Scan(&raw); err != nil {
+		return record, err
+	}
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return record, err
+	}
+	if record.State != "active" {
+		metrics := overviewMetrics(record)
+		if metrics.UnknownStandard == 0 {
+			record.StandardCost = &metrics.StandardCost
+		}
+	}
+	return record, nil
 }
 
 // Get 返回指定记录完整详情，过期正文即使到期任务尚未执行也不可读。
@@ -286,18 +340,19 @@ func (s *Store) Active(ctx context.Context, ids []string) ([]Record, error) {
 		marks[i] = "?"
 		args[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT document FROM request_records WHERE id IN(`+strings.Join(marks, ",")+")", args...)
+	days, err := s.Retention(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, retentionDeadline(s, days))
+	rows, err := s.db.QueryContext(ctx, `SELECT document FROM request_records WHERE id IN(`+strings.Join(marks, ",")+`) AND (ended_at=0 OR ended_at>?)`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var raw string
-		var r Record
-		if err = rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal([]byte(raw), &r); err != nil {
+		r, err := scanListRecord(rows)
+		if err != nil {
 			return nil, err
 		}
 		result = append(result, r)

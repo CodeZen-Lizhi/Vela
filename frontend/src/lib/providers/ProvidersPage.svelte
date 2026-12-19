@@ -15,7 +15,7 @@
   import { Switch } from "$lib/components/ui/switch";
   import * as InputGroup from "$lib/components/ui/input-group";
   import * as Dialog from "$lib/components/ui/dialog";
-  import { events, VelaService, type ProviderOverview, type Provider, type ProviderDefaults, type ProviderDraft, type ProviderModel, type ProviderAccount, type VerificationSnapshot, type ProviderKeyQuery } from "$lib/generated/mygo";
+  import { events, VelaService, type ProviderOverview, type Provider, type ProviderDefaults, type ProviderDraft, type DashboardModel, type DashboardAccount, type VerificationSnapshot, type DashboardQuery } from "$lib/generated/mygo";
   import Choice from "./Choice.svelte";
   import QueryStatusHint from "./QueryStatusHint.svelte";
   import ProviderForm from "./ProviderForm.svelte";
@@ -27,11 +27,11 @@
   /** 主页面维护列表快照；详情、表单草稿与账户查询各自保有生命周期。 */
   let {notify}: {notify:(message:string)=>void}=$props();
   let rows=$state<ProviderOverview[]>([]), defaults=$state<ProviderDefaults|null>(null);
-  let accounts=$state<Record<string,ProviderAccount>>({}), relations=$state<Record<string,ProviderModel[]>>({}), rowErrors=$state<Record<string,string>>({});
+  let accounts=$state<Record<string,DashboardAccount>>({}), relations=$state<Record<string,DashboardModel[]>>({}), rowErrors=$state<Record<string,string>>({});
   /** 验证摘要只读本地最新结果，不启动检测。 */
   let verification=$state<VerificationSnapshot|null>(null);
   /** 同步状态按 Key 身份保存；读取失败时不沿用另一把 Key 的结果。 */
-  let keyQueries=$state<Record<string,ProviderKeyQuery>>({});
+  let keyQueries=$state<Record<string,DashboardQuery>>({});
   /** 首选 Key 可能在限流冷却到期时变化。 */
   let nextCooldownEnd=$state(0);
   /** 账户保存及首次读取期间锁定父弹窗关闭入口。 */
@@ -61,56 +61,100 @@
   }));
   /** 不把 RPC 错误转换为空集合，失败时保留上一份有效快照。 */
   function message(cause:unknown):string{return cause instanceof Error?cause.message:String(cause);}
-  /** 进入页面和恢复窗口只读本地，不在读取动作中访问上游。 */
-  async function load():Promise<void>{
-    if(!isMyGo()){loading=false;return;}
-    error="";
-    try{
-      const snapshot=await VelaService.providers();rows=snapshot.providers;defaults=snapshot.defaults;
-      nextCooldownEnd=Date.parse(snapshot.nextCooldownEnd);
-      const nextAccounts:Record<string,ProviderAccount>={},nextRelations:Record<string,ProviderModel[]>={},nextErrors:Record<string,string>={}, nextKeyQueries:Record<string,ProviderKeyQuery>={};
-      await Promise.all(rows.map(async(row)=>{
-        const id=row.provider.id;
-        const results=await Promise.allSettled([VelaService.providerAccount(id),VelaService.providerModels(id),row.preferredKey?VelaService.providerKeyQuery(row.preferredKey.id):Promise.resolve(null)]);
-        if(results[0].status==="fulfilled")nextAccounts[id]=results[0].value;else nextErrors[id]=message(results[0].reason);
-        if(results[2].status==="fulfilled"&&results[2].value&&row.preferredKey)nextKeyQueries[row.preferredKey.id]=results[2].value;
-        if(results[1].status==="fulfilled")nextRelations[id]=results[1].value;else nextErrors[id]=message(results[1].reason);
-      }));
-      keyQueries=nextKeyQueries;accounts={...accounts,...nextAccounts};relations={...relations,...nextRelations};rowErrors=nextErrors;
-      verification=await VelaService.verification();
-    }catch(cause){error=message(cause);}finally{loading=false;}
+  /** 页面只允许一轮读取在途。重叠的变更合并到下一轮，完整读取包含健康概览。 */
+  type RefreshScope="all"|"accounts"|"health"|"verification";
+  let reading:Promise<void>|null=null, scheduled:Promise<void>|null=null;
+  let stopped=false, pendingDashboard=false, pendingHealth=false, pendingVerification=false;
+
+  /** 更新本地列表和关联数据，只有读取失败且仍存在的账户沿用上一次有效结果。 */
+  async function readDashboard():Promise<void>{
+    const data=await VelaService.providerDashboard();
+    if(stopped)return;
+    for(const id of Object.keys(data.accountErrors)){
+      if(accounts[id])data.accounts[id]=accounts[id];
+    }
+    rows=data.snapshot.providers;
+    defaults=data.snapshot.defaults;
+    nextCooldownEnd=Date.parse(data.snapshot.nextCooldownEnd);
+    accounts=data.accounts;
+    relations=data.models;
+    rowErrors=data.accountErrors;
+    keyQueries=data.queries;
+    if(!modelOptions.some(option=>option.value===modelFilter))modelFilter="all";
   }
+
+  /** 健康结算只更新健康和首选 Key，避免重读账户、模型、权限和验证报告。 */
+  async function readHealth():Promise<void>{
+    const snapshot=await VelaService.providers();
+    if(stopped)return;
+    nextCooldownEnd=Date.parse(snapshot.nextCooldownEnd);
+    const byID=new Map(snapshot.providers.map(row=>[row.provider.id,row]));
+    for(const row of rows){
+      const latest=byID.get(row.provider.id);
+      if(!latest)continue;
+      if(row.health.state!==latest.health.state||row.health.percent!==latest.health.percent||row.health.reason!==latest.health.reason)row.health=latest.health;
+      if(row.preferredKey?.id!==latest.preferredKey?.id)row.preferredKey=latest.preferredKey;
+    }
+  }
+
+  /** 验证任务结束时单独更新报告，其他本地快照不受报告读取失败影响。 */
+  async function readVerification():Promise<void>{
+    const snapshot=await VelaService.verification();
+    if(!stopped)verification=snapshot;
+  }
+
+  /** 每轮只等待本批数据，持续到达的健康事件不能阻塞保存或删除操作完成。 */
+  async function readBatch():Promise<void>{
+    reading=scheduled;
+    scheduled=null;
+    try{
+      if(stopped)return;
+      const dashboard=pendingDashboard, health=pendingHealth, reports=pendingVerification;
+      pendingDashboard=pendingHealth=pendingVerification=false;
+      if(dashboard&&reports)error="";
+      const tasks=[];
+      if(dashboard)tasks.push(readDashboard());
+      else if(health)tasks.push(readHealth());
+      if(reports)tasks.push(readVerification());
+      const results=await Promise.allSettled(tasks);
+      for(const result of results)if(!stopped&&result.status==="rejected")error=message(result.reason);
+    }finally{reading=null;loading=false;}
+  }
+
+  /** 变更事件只重读相关数据，窗口恢复和配置写入使用完整快照。 */
+  function reload(scope:RefreshScope):Promise<void>{
+    if(stopped||!isMyGo()){loading=false;return Promise.resolve();}
+    if(scope==="all"||scope==="accounts")pendingDashboard=true;
+    if(scope==="health")pendingHealth=true;
+    if(scope==="all"||scope==="verification")pendingVerification=true;
+    return scheduled??=(reading??Promise.resolve()).then(readBatch);
+  }
+
+  /** 手动重读只查询本地，不访问上游。 */
+  function load():Promise<void>{return reload("all");}
+
   $effect(()=>{
     if(nextCooldownEnd<=0||!Number.isFinite(nextCooldownEnd))return;
-    const timer=setTimeout(()=>{void load();},Math.max(0,nextCooldownEnd-Date.now()));
+    const timer=setTimeout(()=>{void reload("health");},Math.max(0,nextCooldownEnd-Date.now()));
     return()=>clearTimeout(timer);
   });
   onMount(()=>{
-    let stopped=false, running=false, pending=false;
-    /** 串行处理本地变更；读取期间的新事件在本轮结束后补读。 */
-    const reload=async()=>{
-      if(stopped)return;
-      if(running){pending=true;return;}
-      running=true;
-      try{await load();}finally{
-        running=false;
-        if(!stopped&&pending){pending=false;void reload();}
-      }
-    };
-    /** 原生恢复与账户查询完成后立即重读，同时处理新结算的 Key 健康状态。 */
-    const restored=()=>{if(document.visibilityState==="visible")void reload();};
+    /** 隐藏期间略过后台通知，恢复可见时重新获取当前完整快照。 */
+    const visible=(scope:RefreshScope)=>{if(document.visibilityState==="visible")void reload(scope);};
+    /** 页面恢复后不沿用隐藏期间的健康状态。 */
+    const restored=()=>visible("all");
     document.addEventListener("visibilitychange",restored);
     const unsubscribeVisible=isMyGo()?events.windowVisible.on(restored):()=>{};
-    const unsubscribeAccounts=isMyGo()?events.providerAccountsRefreshed.on(restored):()=>{};
-    const unsubscribeHealth=isMyGo()?events.providerKeyHealthChanged.on(restored):()=>{};
+    const unsubscribeAccounts=isMyGo()?events.providerAccountsRefreshed.on(()=>visible("accounts")):()=>{};
+    const unsubscribeHealth=isMyGo()?events.providerKeyHealthChanged.on(()=>visible("health")):()=>{};
     const unsubscribeVerification=isMyGo()?events.verificationProgress.on((progress)=>{
-      if(!progress.running)restored();
+      if(!progress.running)visible("verification");
     }):()=>{};
-    void reload();
+    void load();
     return()=>{unsubscribeVerification();unsubscribeHealth();unsubscribeVisible();unsubscribeAccounts();stopped=true;document.removeEventListener("visibilitychange",restored);};
   });
   /** 明确的主动刷新才查询上游；单项失败由行内查询状态表达。 */
-  async function refresh():Promise<void>{refreshing=true;error="";try{await VelaService.refreshProviderAccounts("");await load();notify("账户刷新已完成，失败项可在对应账户查看原因");}catch(cause){error=message(cause);}finally{refreshing=false;}}
+  async function refresh():Promise<void>{refreshing=true;error="";try{await VelaService.refreshProviderAccounts("");await reload("accounts");notify("账户刷新已完成，失败项可在对应账户查看原因");}catch(cause){error=message(cause);}finally{refreshing=false;}}
   /** 创建后打开新供应商详情，编辑后留在列表。 */
   async function saveProvider(draft:ProviderDraft):Promise<void>{busy=true;formError="";try{const created=!editing;const provider=editing?await VelaService.updateProvider(editing.id,draft):await VelaService.createProvider(draft);editorOpen=false;await load();if(created)detailID=provider.id;notify(created?"供应商已创建，请继续添加 Key":"供应商已更新");}catch(cause){formError=message(cause);}finally{busy=false;}}
   /** 启停独立于整行详情事件，保存失败后显示原状态。 */
@@ -135,10 +179,10 @@
   /** 常见币种使用符号展示；未知币种保留代码，避免丢失原币种语义。 */
   const currencyDisplay:Record<string,{symbol:string;name:string}>={USD:{symbol:"$",name:"美元"},CNY:{symbol:"¥",name:"人民币"},JPY:{symbol:"¥",name:"日元"},EUR:{symbol:"€",name:"欧元"},GBP:{symbol:"£",name:"英镑"}};
   /** 零余额原样展示，未查询成功与查询失败不能冒充零。 */
-  function balance(account:ProviderAccount|undefined):BalanceDisplay{
-    const value=account?.balance.amount;
+  function balance(account:DashboardAccount|undefined):BalanceDisplay{
+    const value=account?.amount;
     if(value===null||value===undefined)return {symbol:"",amount:"—",label:"余额未知",available:false};
-    const currency=account?.balance.currency?.toUpperCase()||"";
+    const currency=account?.currency?.toUpperCase()||"";
     const meta=currencyDisplay[currency];
     const amount=value.toFixed(2);
     return {symbol:meta?.symbol??(currency||"¤"),amount,label:`${meta?.name??(currency||"未知币种")} ${amount}${currency?`（${currency}）`:""}`,available:true};
@@ -169,9 +213,9 @@
       <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
       <Table.Row role="row" data-disabled={!provider.enabled} onclick={(event)=>openRow(event,provider.id)}>
         <Table.Cell role="cell" class="provider-main" data-label="供应商">{@render providerIdentity(provider)}{#if rowErrors[provider.id]}<small class="text-destructive">{rowErrors[provider.id]}</small>{/if}</Table.Cell>
-        <Table.Cell role="cell" data-label="余额" data-align="number"><QueryStatusHint label={display.label} mode={!account?"unavailable":account.config.mode?"query":"unconfigured"} status={account?.balance.status} available={display.available}><span class="provider-balance" class:is-empty={!display.available}>{#if display.symbol}<span class="provider-currency-symbol" aria-hidden="true">{display.symbol}</span>{/if}<span>{display.amount}</span></span></QueryStatusHint></Table.Cell>
+        <Table.Cell role="cell" data-label="余额" data-align="number"><QueryStatusHint label={display.label} mode={rowErrors[provider.id]?"unavailable":account?.mode?"query":"unconfigured"} status={account?.status} available={display.available}><span class="provider-balance" class:is-empty={!display.available}>{#if display.symbol}<span class="provider-currency-symbol" aria-hidden="true">{display.symbol}</span>{/if}<span>{display.amount}</span></span></QueryStatusHint></Table.Cell>
         <Table.Cell role="cell" data-label="首选 Key">{@render preferredKey(row)}</Table.Cell>
-        <Table.Cell role="cell" data-label="倍率" data-align="control">{#if row.preferredKey}{@const queryState=keyQueries[row.preferredKey.id]}<QueryStatusHint label={`倍率 ${multiplier(row.preferredKey.multiplier)}`} mode={!queryState?"unavailable":queryState.multiplierSource==="manual"?"manual":"query"} status={queryState?.multiplierStatus} available={row.preferredKey.multiplier!==null}><Badge variant={row.preferredKey.multiplier===null?"neutral":"info"}>{multiplier(row.preferredKey.multiplier)}</Badge></QueryStatusHint>{/if}</Table.Cell>
+        <Table.Cell role="cell" data-label="倍率" data-align="control">{#if row.preferredKey}{@const queryState=keyQueries[row.preferredKey.id]}<QueryStatusHint label={`倍率 ${multiplier(row.preferredKey.multiplier)}`} mode={!queryState||queryState.multiplierSource==="manual"?"manual":"query"} status={queryState?.multiplierStatus} available={row.preferredKey.multiplier!==null}><Badge variant={row.preferredKey.multiplier===null?"neutral":"info"}>{multiplier(row.preferredKey.multiplier)}</Badge></QueryStatusHint>{/if}</Table.Cell>
         <Table.Cell role="cell" data-label="健康"><Badge variant={row.health.state === "normal" ? "positive" : row.health.state === "abnormal" || row.health.state === "circuit" ? "negative" : row.health.state === "degraded" ? "warning" : "neutral"}>{#if row.health.state === "circuit"}<ShieldAlert aria-hidden="true" />{/if}{({normal:"正常",degraded:"降级",abnormal:"异常",circuit:"熔断",unavailable:"不可用"})[row.health.state]}</Badge></Table.Cell>
         <Table.Cell role="cell" data-label="模型验证"><Hint overflowOnly text={verificationSummary(provider.id)}>{#snippet children(hintProps8)}<span {...hintProps8} class="block truncate text-[11px] text-muted-foreground">{verificationSummary(provider.id)}</span>{/snippet}</Hint>{#if verificationTime(provider.id)}<Hint overflowOnly text={verificationTime(provider.id)}>{#snippet children(hintProps7)}<small {...hintProps7} class="block truncate text-[10px] text-muted-foreground" >{verificationTime(provider.id)}</small>{/snippet}</Hint>{/if}</Table.Cell>
         <Table.Cell role="cell" data-label="状态" data-align="control"><Switch checked={provider.enabled} disabled={busy} aria-label={`${provider.enabled?"停用":"启用"}供应商 ${provider.name}`} onCheckedChange={(value)=>setEnabled(provider,value)}/></Table.Cell>
@@ -194,7 +238,7 @@
   </section>
 </section>
 <Dialog.Root open={editorOpen} onOpenChange={(value)=>{if(!busy)editorOpen=value;}}><Dialog.Content class="provider-form-dialog provider-editor-dialog" showCloseButton={!busy} onInteractOutside={(event)=>{if(busy)event.preventDefault();}} onEscapeKeydown={(event)=>{if(busy)event.preventDefault();}}><Dialog.Header><Dialog.Title>{editing?"编辑供应商":"添加供应商"}</Dialog.Title><Dialog.Description>密钥和模型在创建后的供应商详情中维护。</Dialog.Description></Dialog.Header>{#if editorOpen&&defaults}<ProviderForm provider={editing} {defaults} {busy} error={formError} onsave={saveProvider} onclose={()=>editorOpen=false}/>{/if}</Dialog.Content></Dialog.Root>
-<Sheet.Root open={selected!==null} onOpenChange={(value)=>{if(!value)detailID="";}}><Sheet.Content variant="wide" class="provider-drawer">{#if selected&&defaults}{#key selected.id}<ProviderDetails provider={selected} {defaults} providerQueryMode={accounts[selected.id]?.config.mode??""} onupdated={load} {notify}/>{/key}{/if}</Sheet.Content></Sheet.Root>
+<Sheet.Root open={selected!==null} onOpenChange={(value)=>{if(!value)detailID="";}}><Sheet.Content variant="wide" class="provider-drawer">{#if selected&&defaults}{#key selected.id}<ProviderDetails provider={selected} {defaults} providerQueryMode={accounts[selected.id]?.mode??""} onupdated={load} {notify}/>{/key}{/if}</Sheet.Content></Sheet.Root>
 <Dialog.Root open={accountProvider!==null} onOpenChange={(value)=>{if(!value&&!accountBusy)accountProvider=null;}}><Dialog.Content class="provider-form-dialog provider-account-dialog" showCloseButton={!accountBusy} onInteractOutside={(event)=>{if(accountBusy)event.preventDefault();}} onEscapeKeydown={(event)=>{if(accountBusy)event.preventDefault();}}><Dialog.Header><Dialog.Title>账户信息</Dialog.Title><Dialog.Description>{accountProvider?.name} · 供应商余额查询，Key 信息来源在各 Key 内配置。</Dialog.Description></Dialog.Header>{#if accountProvider}<AccountForm providerID={accountProvider.id} baseURL={accountProvider.url} onbusy={(value)=>accountBusy=value} {notify} onclose={()=>accountProvider=null} onupdated={load}/>{/if}</Dialog.Content></Dialog.Root>
 <Dialog.Root open={deleting!==null} onOpenChange={(value)=>{if(!busy&&!value)deleting=null;}}><Dialog.Content><Dialog.Header><Dialog.Title>删除供应商？</Dialog.Title><Dialog.Description>确认删除“{deleting?.name}”？它的全部 Key、凭据、模型关联、模型权限、映射和账户配置将一并删除，统一模型保持不变。</Dialog.Description></Dialog.Header>{#if formError}<Alert.Root variant="inline-error"><Alert.Description>{formError}</Alert.Description></Alert.Root>{/if}<Dialog.Footer><Button variant="outline" disabled={busy} onclick={()=>deleting=null}>取消</Button><Button variant="destructive" disabled={busy} onclick={remove}>确认删除</Button></Dialog.Footer></Dialog.Content></Dialog.Root>
 
