@@ -39,3 +39,14 @@ test("本地拦截显示阻断供应商及 Key，旧记录摘要缺失仍可读"
   assert.deepEqual(recordTarget({...row,state:"success",providerName:"执行供应商",keyName:"执行 Key"}),{providerName:"执行供应商",keyName:"执行 Key"});
   assert.deepEqual(recordTarget({state:"local",candidates:[]}),{providerName:"—",keyName:"—"});
 });
+
+/** 网络详情采用十进制字节单位，保留小请求和真实零字节，缺失计时不显示成零。 */
+test("请求体大小与网络阶段耗时区分实际值和未采集值", async () => {
+  const { requestSize, duration } = await import("./display.ts");
+  assert.equal(requestSize(0), "0 B");
+  assert.equal(requestSize(999), "999 B");
+  assert.equal(requestSize(12_340), "12.34 KB");
+  assert.equal(requestSize(8_230_000), "8.23 MB");
+  assert.equal(duration(0), "0 ms");
+  assert.equal(duration(null), "—");
+});

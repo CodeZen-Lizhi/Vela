@@ -106,6 +106,20 @@ const recordCostFormat = new Intl.NumberFormat("en-US", {
 export function recordMoney(value: number | null | undefined): string {
   return value == null ? "—" : recordCostFormat.format(value);
 }
+/** 出站请求体按十进制单位展示完整长度，与已写出字节数和正文快照大小无关。 */
+export function requestSize(bytes: number): string {
+  if (bytes < 1_000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${number(bytes / 1_000)} KB`;
+  return `${number(bytes / 1_000_000)} MB`;
+}
+/** 最后一次观测到的网络阶段，收到首段正文不代表整次调用成功。 */
+export const networkPhases = [
+  { value: "connect", label: "获取连接" },
+  { value: "send", label: "上传请求" },
+  { value: "wait", label: "等待响应头" },
+  { value: "body", label: "等待首段正文" },
+  { value: "done", label: "已收到首段正文" },
+];
 /** 毫秒展示保持计时精度并缩短列表宽度。 */
 export function duration(value: number | null | undefined): string {
   return value == null

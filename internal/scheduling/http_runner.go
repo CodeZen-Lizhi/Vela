@@ -142,16 +142,10 @@ func (r *HTTPRunner) Run(ctx context.Context, c Candidate, req ExecutionRequest,
 	if compaction {
 		first = compactionWaitSeconds(c)
 	}
-	// 首次响应以最终上游头为界，之后每段正文按空闲时间等待。
-	var timer *time.Timer
-	if req.Stream {
-		timer = time.AfterFunc(time.Duration(first)*time.Second, cancel)
+	if !req.Stream {
+		first = 0
 	}
-	response, err := client.Do(call)
-	stopped := true
-	if timer != nil {
-		stopped = timer.Stop()
-	}
+	response, err, expired := doUpstream(client, call, first, cancel)
 	if err != nil {
 		var local *records.LocalError
 		if errors.As(err, &local) {
@@ -163,12 +157,13 @@ func (r *HTTPRunner) Run(ctx context.Context, c Candidate, req ExecutionRequest,
 		}
 		result.Retryable = true
 		result.Outcome.Penalty = Heavy
-		if !stopped || errors.Is(attemptCtx.Err(), context.DeadlineExceeded) {
+		if expired != "" {
+			err = attemptTimeout(&result, expired, first)
+			return result, err
+		}
+		if errors.Is(attemptCtx.Err(), context.DeadlineExceeded) {
 			result.Outcome.Penalty = Light
 			result.Status = 504
-			if req.Stream && !stopped {
-				return result, fmt.Errorf("首次响应超时（%d 秒），未收到上游 HTTP 响应头", first)
-			}
 			return result, errors.New("上游请求超时，未收到 HTTP 响应头")
 		}
 		return result, upstreamConnectionError(err, secret)

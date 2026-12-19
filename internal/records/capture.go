@@ -53,15 +53,25 @@ type Transport struct {
 	Base http.RoundTripper
 }
 
-// RoundTrip 只观察调用方实际读取的响应，记录失败由逻辑请求收尾传播。
+// RoundTrip 对已知长度的 HTTP 请求分阶段计时，仍只观察调用方实际读取的响应。
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	base := t.Base
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	finish, err := PrepareStreamCapture(req, false)
+	if !HasSession(req.Context()) {
+		return base.RoundTrip(req)
+	}
+	var trace *networkTrace
+	if req.ContentLength > 0 || req.Body == nil || req.Body == http.NoBody {
+		trace = &networkTrace{}
+	}
+	finish, err := prepareStreamCapture(req, false, trace)
 	if err != nil {
 		return nil, err
+	}
+	if trace != nil {
+		req = trace.attach(req)
 	}
 	response, err := base.RoundTrip(req)
 	return finish(response, err)
@@ -70,6 +80,11 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 // PrepareStreamCapture 在真实出站前登记尝试，从完整正文副本提取模型和处理档位，再旁路读取响应；WebSocket 复用脱敏、用量和费用结算。
 // forceStream 允许 WebSocket 事件以内部 SSE 形状采集，握手状态仍保留为真实的 101。
 func PrepareStreamCapture(req *http.Request, forceStream bool) (func(*http.Response, error) (*http.Response, error), error) {
+	return prepareStreamCapture(req, forceStream, nil)
+}
+
+// prepareStreamCapture 复用尝试登记和响应包装，只有 HTTP 传输提供网络阶段跟踪。
+func prepareStreamCapture(req *http.Request, forceStream bool, trace *networkTrace) (func(*http.Response, error) (*http.Response, error), error) {
 	run, _ := req.Context().Value(sessionKey{}).(*session)
 	if run == nil {
 		return func(response *http.Response, err error) (*http.Response, error) { return response, err }, nil
@@ -182,6 +197,14 @@ func PrepareStreamCapture(req *http.Request, forceStream bool) (func(*http.Respo
 		b.quality = quality
 	}
 	return func(resp *http.Response, err error) (*http.Response, error) {
+		if trace != nil {
+			end := time.Now()
+			b.attempt.Network = trace.snapshot(req.ContentLength, end)
+			if err == nil {
+				b.headersAt = end
+				b.attempt.Network.Phase = "body"
+			}
+		}
 		if err != nil {
 			b.attempt.Error = "上游连接失败"
 			b.complete()
@@ -216,7 +239,9 @@ type captureBody struct {
 	payload Payload
 	once    sync.Once
 	started time.Time
-	secrets []string
+	// headersAt 为 HTTP 最终响应头返回时间，握手和未采集的传输保持零值。
+	headersAt time.Time
+	secrets   []string
 	// raw 保存有界快照；jsonBody 临时保存非流式实际已读正文，关闭后释放，不受快照限制。
 	raw      bytes.Buffer
 	jsonBody bytes.Buffer
@@ -294,7 +319,12 @@ func (b *captureBody) observeFirstByte() {
 	if b.attempt.FirstByteMillis != nil {
 		return
 	}
-	ms := time.Since(b.started).Milliseconds()
+	now := time.Now()
+	ms := now.Sub(b.started).Milliseconds()
+	if !b.headersAt.IsZero() {
+		b.attempt.Network.BodyMillis = new(now.Sub(b.headersAt).Milliseconds())
+		b.attempt.Network.Phase = "done"
+	}
 	b.attempt.FirstByteMillis = &ms
 	b.run.mu.Lock()
 	defer b.run.mu.Unlock()
@@ -434,6 +464,9 @@ func (b *captureBody) Close() error { err := b.ReadCloser.Close(); b.complete();
 // complete 固定一次真实尝试的内容与费用，写入错误交给逻辑收尾统一传播。
 func (b *captureBody) complete() {
 	b.once.Do(func() {
+		if !b.headersAt.IsZero() && b.attempt.FirstByteMillis == nil {
+			b.attempt.Network.BodyMillis = new(time.Since(b.headersAt).Milliseconds())
+		}
 		if b.run.resourceQuery {
 			b.usage = &Usage{inputKnown: true, outputKnown: true}
 		} else if b.stream {

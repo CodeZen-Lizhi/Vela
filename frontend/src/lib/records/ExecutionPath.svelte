@@ -7,11 +7,11 @@
   import { Button } from "$lib/components/ui/button";
   import { Hint } from "$lib/components/ui/tooltip";
   import { ArrowDown, Check, X, Clock3, ShieldAlert, ChevronDown } from "@lucide/svelte";
-  import { date, duration, label, states, protocol, number, pretty } from "./display";
+  import { date, duration, label, networkPhases, requestSize, states, protocol, number, pretty } from "./display";
   import { pathEntries, entryError, protectionRemaining, type PathEntry } from "./execution";
   import { elapsedClock } from "./elapsed-clock.svelte";
 
-  /** 请求执行路径沿用 Aether 的供应商轮次、Key 卡片和点击检查器，跳过节点不冒充出站。 */
+  /** 请求执行路径沿用 Aether 的供应商轮次、Key 卡片和点击检查器，按选中尝试展示已采集的出站阶段，旧记录和跳过节点不补造耗时。 */
   let { record, attempt = $bindable("0"), onresponse, onsource }: {
     /** 当前请求。 */ record: RecordsRecord;
     /** 更多数据中选择的真实尝试索引。 */ attempt?: string;
@@ -100,6 +100,15 @@
         <div><dt>供应商 / Key</dt><dd>{current.item.providerName} / {current.item.keyName || "—"}</dd></div>
         <div><dt>HTTP / 执行结果</dt><dd>{status(current)}{actual ? ` · ${duration(actual.durationMillis)}` : " · 未请求上游"}</dd></div>
         {#if actual}<div><dt>请求时间</dt><dd>{date(actual.startedAt, "day")} {date(actual.startedAt)} → {current.state === "pending" ? "进行中" : date(actual.endedAt || actual.startedAt + actual.durationMillis)}</dd></div><div><dt>首字 / 倍率</dt><dd>{duration(actual.firstByteMillis)} · {actual.multiplier == null ? "倍率未知" : `${actual.multiplier}×`}</dd></div>{/if}
+        {#if actual?.network}
+          {@const network = actual.network}
+          <div><dt>请求体大小</dt><dd title={`${number(network.requestBytes)} B`}>{requestSize(network.requestBytes)}</dd></div>
+          <div><dt>最后网络阶段</dt><dd>{label(networkPhases, network.phase)}</dd></div>
+          <div><dt>获取连接</dt><dd>{duration(network.connectMillis)}</dd></div>
+          <div><dt>上传请求</dt><dd>{duration(network.sendMillis)}</dd></div>
+          <div><dt>等待响应头</dt><dd>{duration(network.waitMillis)}</dd></div>
+          <div><dt>等待首段正文</dt><dd>{duration(network.bodyMillis)}</dd></div>
+        {/if}
         {#if current.item.cooldownUntil}<div><dt>限流时间</dt><dd>冷却至 {date(current.item.cooldownUntil, "day")} {date(current.item.cooldownUntil)}</dd></div><div><dt>剩余冷却</dt><dd>{protectionRemaining(current.item.cooldownUntil, now)}</dd></div>{/if}
         {#if current.item.circuitOpen}<div><dt>熔断保护</dt><dd>{current.item.nextProbe ? `下次探测 ${date(current.item.nextProbe)} · ${protectionRemaining(current.item.nextProbe, now)}` : "恢复试探中"}</dd></div>{/if}
       </dl>

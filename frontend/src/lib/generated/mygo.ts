@@ -54,6 +54,8 @@ export interface Aggregate {
 
 /** Attempt 保留每次真正调用的目标、HTTP 状态及耗时；内容独立受保留期限控制。 */
 export interface Attempt {
+  /** Network 仅在已采集 HTTP 阶段耗时时提供，旧记录及 WebSocket 保持为空。 */
+  network?: NetworkTiming;
   /** ImageProgress 仅在图片请求或真实图片生成事件出现时采集；nil 表示未采集，不伪造进度。 */
   imageProgress: ImageProgress | null;
   /** CooldownUntil 为限流冷却截止时刻；NextProbe 为熔断下次允许探测时刻，零表示未知或不适用。 */
@@ -466,6 +468,20 @@ export interface ModeltestAttempt {
   error: string;
   /** ResponseBody 是该次尝试截断并脱敏后的上游正文；未收到或旧记录未保存时为空。 */
   responseBody: string;
+}
+
+/** NetworkTiming 记录一次 HTTP 尝试的网络阶段，毫秒耗时为 nil 表示未到达或未观测到，0 表示不足一毫秒。 */
+export interface NetworkTiming {
+  /** RequestBytes 是完整出站正文长度，独立于快照截断上限，不代表已送达的字节数。 */
+  requestBytes: number;
+  /** ConnectMillis 包括连接池等待、建连及握手，SendMillis 是取得连接到写完请求的耗时。 */
+  connectMillis: number | null;
+  sendMillis: number | null;
+  /** WaitMillis 为写完到最终响应头，BodyMillis 为最终响应头到首段非空正文的耗时。 */
+  waitMillis: number | null;
+  bodyMillis: number | null;
+  /** Phase 为最后阶段 connect、send、wait、body 或 done，未完成阶段记录截至失败时的耗时。 */
+  phase: string;
 }
 
 /** Option 为历史记录中的稳定身份与标签，删除资源后仍可筛选。 */

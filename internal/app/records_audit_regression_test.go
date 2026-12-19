@@ -58,7 +58,22 @@ func TestAuditUpstreamFailureReason(t *testing.T) {
 			if status < 400 || !strings.Contains(r.Error, want) || !strings.Contains(string(out), want) {
 				t.Fatalf("具体失败原因丢失: HTTP=%d record=%q client=%s", status, r.Error, out)
 			}
+			if len(r.Attempts) == 0 {
+				t.Fatal("缺少出站网络记录")
+			}
 			for _, attempt := range r.Attempts {
+				network := attempt.Network
+				if network == nil {
+					t.Fatal("未记录本次尝试网络阶段")
+				}
+				if scenario == "connection-refused" {
+					if network.Phase != "connect" || network.SendMillis != nil {
+						t.Fatalf("错误的连接阶段 %+v", network)
+					}
+				} else if network.Phase != "wait" || network.WaitMillis == nil || *network.WaitMillis < 900 || network.BodyMillis != nil {
+					t.Fatalf("等待响应头超时阶段错误 %+v", network)
+				}
+
 				if !strings.Contains(attempt.Error, want) || attempt.Status != 0 || attempt.Payload.RequestBody == "" || attempt.Payload.ResponseBody != "" {
 					t.Fatalf("无响应的尝试事实错误: %+v", attempt)
 				}

@@ -93,8 +93,24 @@ type ImageProgress struct {
 	LastEventAt int64  `json:"lastEventAt"`
 }
 
+// NetworkTiming 记录一次 HTTP 尝试的网络阶段，毫秒耗时为 nil 表示未到达或未观测到，0 表示不足一毫秒。
+type NetworkTiming struct {
+	// RequestBytes 是完整出站正文长度，独立于快照截断上限，不代表已送达的字节数。
+	RequestBytes int64 `json:"requestBytes"`
+	// ConnectMillis 包括连接池等待、建连及握手，SendMillis 是取得连接到写完请求的耗时。
+	ConnectMillis *int64 `json:"connectMillis"`
+	SendMillis    *int64 `json:"sendMillis"`
+	// WaitMillis 为写完到最终响应头，BodyMillis 为最终响应头到首段非空正文的耗时。
+	WaitMillis *int64 `json:"waitMillis"`
+	BodyMillis *int64 `json:"bodyMillis"`
+	// Phase 为最后阶段 connect、send、wait、body 或 done，未完成阶段记录截至失败时的耗时。
+	Phase string `json:"phase"`
+}
+
 // Attempt 保留每次真正调用的目标、HTTP 状态及耗时；内容独立受保留期限控制。
 type Attempt struct {
+	// Network 仅在已采集 HTTP 阶段耗时时提供，旧记录及 WebSocket 保持为空。
+	Network *NetworkTiming `json:"network,omitempty"`
 	// ImageProgress 仅在图片请求或真实图片生成事件出现时采集；nil 表示未采集，不伪造进度。
 	ImageProgress *ImageProgress `json:"imageProgress"`
 	// Protection 保留本次完成后触发的冷却或熔断，不读取当前 Key 状态覆盖历史。
