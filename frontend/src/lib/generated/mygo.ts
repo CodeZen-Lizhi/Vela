@@ -1234,6 +1234,8 @@ export interface Status {
   /** CurrentVersion 是正在运行的版本，Version 是已检查到的新版本。 */
   currentVersion: string;
   version: string;
+  /** LastCheckedAt 是本次运行最近一次成功检查的 Unix 毫秒时间，零表示尚未成功。 */
+  lastCheckedAt: number;
   /** Notes 是纯文本显示的发行说明，不作为 HTML 执行。 */
   notes: string;
   /** Phase 为 idle、checking、latest、available、downloading、ready 或 restarting。 */

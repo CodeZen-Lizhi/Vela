@@ -12,7 +12,7 @@ const (
 	// automaticInitialDelay 给应用启动留出窗口初始化时间，再执行首次后台检查。
 	automaticInitialDelay = 5 * time.Second
 	// automaticInterval 控制应用持续运行时的后台发现频率；不会触发下载或重启。
-	automaticInterval = time.Hour
+	automaticInterval = 15 * time.Minute
 )
 
 // Status 是界面可读取的更新状态；下载失败保留已检查的新版本，允许重试。
@@ -22,6 +22,8 @@ type Status struct {
 	// CurrentVersion 是正在运行的版本，Version 是已检查到的新版本。
 	CurrentVersion string `json:"currentVersion"`
 	Version        string `json:"version"`
+	// LastCheckedAt 是本次运行最近一次成功检查的 Unix 毫秒时间，零表示尚未成功。
+	LastCheckedAt int64 `json:"lastCheckedAt"`
 	// Notes 是纯文本显示的发行说明，不作为 HTML 执行。
 	Notes string `json:"notes"`
 	// Phase 为 idle、checking、latest、available、downloading、ready 或 restarting。
@@ -88,7 +90,7 @@ func (m *Manager) Status() Status {
 	return m.statusLocked()
 }
 
-// StartAutomatic 启动启动后检查和每小时发现；只更新可用版本，不下载、安装或重启。
+// StartAutomatic 安排启动后的首次检查和定期复查；只更新可用版本，不下载、安装或重启。
 func (m *Manager) StartAutomatic() {
 	m.startAutomatic(automaticInitialDelay, automaticInterval)
 }
@@ -194,7 +196,10 @@ func (m *Manager) check(manual bool) Status {
 			m.state.Notes = previous.Notes
 			m.state.Error = previous.Error
 		}
-	} else if release != nil {
+		return m.statusLocked()
+	}
+	m.state.LastCheckedAt = time.Now().UnixMilli()
+	if release != nil {
 		m.state.Phase = "available"
 		m.state.Version = release.Version
 		m.state.Notes = release.Notes

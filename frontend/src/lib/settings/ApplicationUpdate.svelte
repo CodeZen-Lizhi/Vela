@@ -76,7 +76,7 @@
   <div class="settings-heading">
     <div>
       <h2 id="application-update-title">应用更新</h2>
-      <p>当前版本 {updateState?.currentVersion || import.meta.env.VITE_VELA_VERSION} · 启动后和运行期间自动检查，下载并确认重启</p>
+      <p>当前版本 {updateState?.currentVersion || import.meta.env.VITE_VELA_VERSION} · 启动后自动检查，之后每 15 分钟检查一次。下载和重启需确认。</p>
     </div>
     {#if updateState?.phase === "available"}
       <Button variant="outline" size="sm" disabled={busy} onclick={download}><Download aria-hidden="true" />下载更新</Button>
@@ -93,6 +93,9 @@
     {:else if updateState && !updateState.enabled}<p class="text-muted-foreground">当前为开发版、只读位置或安装目录不可写。请使用 DMG 安装到“应用程序”后更新。</p>
     {:else if updateState?.phase === "latest"}<p class="text-muted-foreground">当前已是最新可用版本。</p>
     {:else if updateState?.version}<p>新版本 {updateState.version}{updateState.phase === "ready" ? " 已下载并校验完成" : ""}</p>{/if}
+    {#if updateState?.lastCheckedAt}
+      <p class="text-xs text-muted-foreground">上次成功检查时间 {new Date(updateState.lastCheckedAt).toLocaleString("zh-CN", { hour12: false })}</p>
+    {/if}
     {#if updateState?.phase === "downloading"}
       <Progress value={progress} max={100} aria-label="更新下载进度" />
       <p class="text-xs text-muted-foreground">{megabytes(updateState.downloaded)}{updateState.total > 0 ? ` / ${megabytes(updateState.total)} · ${Math.floor(progress ?? 0)}%` : " · 正在下载并校验…"}</p>

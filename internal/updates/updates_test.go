@@ -206,6 +206,26 @@ func TestErrorsAndShutdown(t *testing.T) {
 	}
 }
 
+// TestLastSuccessfulCheck 验证首次成功前无时间，手动与自动失败都保留上次成功时间。
+func TestLastSuccessfulCheck(t *testing.T) {
+	b := &fakeBackend{}
+	m := New("1.0.0", b)
+	defer m.Close()
+	if automaticInterval != 15*time.Minute || m.Status().LastCheckedAt != 0 {
+		t.Fatal(automaticInterval, m.Status())
+	}
+	checked := m.Check().LastCheckedAt
+	if checked <= 0 {
+		t.Fatal(m.Status())
+	}
+	b.checkError = errors.New("offline")
+	for _, manual := range []bool{false, true} {
+		if state := m.check(manual); state.LastCheckedAt != checked {
+			t.Fatal(state)
+		}
+	}
+}
+
 // TestNoNewRelease 只有成功检查且没有更新时才展示 latest。
 func TestNoNewRelease(t *testing.T) {
 	m := New("1.0.0", &fakeBackend{})
@@ -222,7 +242,7 @@ func TestAutomaticCheckDiscoversUpdateWithoutDownload(t *testing.T) {
 	defer m.Close()
 	m.startAutomatic(time.Millisecond, 2*time.Millisecond)
 	state := waitPhase(t, m, "available")
-	if state.Version != "2.0.0" || state.Notes != "notes" {
+	if state.LastCheckedAt <= 0 || state.Version != "2.0.0" || state.Notes != "notes" {
 		t.Fatal(state)
 	}
 	time.Sleep(20 * time.Millisecond)
