@@ -28,6 +28,14 @@ func (b *boundedAggregate) Write(p []byte) (int, error) {
 
 // aggregateSSE 复用流式及压缩完整性校验，再按原协议聚合；客户端提交前失败允许安全回退。
 func aggregateSSE(ctx context.Context, body io.Reader, w io.Writer, protocol string, result AttemptResult, compaction bool) (outcome AttemptResult, aggregateErr error) {
+	var raw boundedAggregate
+	result, err := forwardEventStream(ctx, body, &raw, protocol, result, streamTerminal{compaction: compaction})
+	result.Committed = false
+	if err != nil {
+		result.Retryable = true
+		return result, err
+	}
+	// 转发失败保留传输层计分，仅后续聚合解析失败补充重故障。
 	defer func() {
 		if aggregateErr != nil {
 			outcome.Outcome.Success = false
@@ -39,13 +47,6 @@ func aggregateSSE(ctx context.Context, body io.Reader, w io.Writer, protocol str
 			}
 		}
 	}()
-	var raw boundedAggregate
-	result, err := forwardEventStream(ctx, body, &raw, protocol, result, streamTerminal{compaction: compaction})
-	result.Committed = false
-	if err != nil {
-		result.Retryable = true
-		return result, err
-	}
 	aggregate := streamAggregate{protocol: protocol, root: map[string]any{}, choices: map[int]map[string]any{}, blocks: map[int]map[string]any{}, candidates: map[int]map[string]any{}}
 	scanner := bufio.NewScanner(bytes.NewReader(raw.Bytes()))
 	scanner.Buffer(make([]byte, 4096), maxHTTPPayloadBytes)

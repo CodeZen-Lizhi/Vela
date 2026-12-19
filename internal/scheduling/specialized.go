@@ -92,7 +92,7 @@ func (r *HTTPRunner) runSpecialized(ctx context.Context, c Candidate, req Execut
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		result.Outcome.Penalty = Heavy
+		result.Outcome.Penalty = transportPenalty(err)
 		result.Retryable = req.RetrySafe
 		if expired != "" {
 			err = attemptTimeout(&result, expired, first)
@@ -171,7 +171,7 @@ func (r *HTTPRunner) runSpecialized(ctx context.Context, c Candidate, req Execut
 	}
 	data, err = io.ReadAll(io.LimitReader(response.Body, (128<<20)+1))
 	if err != nil || len(data) > 128<<20 {
-		result.Outcome.Penalty = Heavy
+		result.Outcome.Penalty = transportPenalty(err)
 		result.Retryable = req.RetrySafe
 		return result, errors.New("读取上游响应失败或响应超过 128 MiB")
 	}

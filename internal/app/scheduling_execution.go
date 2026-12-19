@@ -140,7 +140,7 @@ func (s *SchedulingExecution) clientFor(ctx context.Context, c scheduling.Candid
 	if client := s.clients[key]; client != nil {
 		return client, nil
 	}
-	client := &http.Client{Transport: &records.Transport{Base: outbound.Transport(proxy)}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: &records.Transport{Base: scheduling.GatewayTransport(proxy)}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	s.clients[key] = client
 	return client, nil
 }

@@ -130,3 +130,47 @@ func TestCancelLargeStream(t *testing.T) {
 	}
 	<-done
 }
+
+// replayUpload 模拟传输层换连接后用 GetBody 重新发送正文。
+type replayUpload struct{}
+
+// RoundTrip 每隔四十秒读取一个字节，持续时间超过一次停滞期限。
+func (replayUpload) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close()
+	trace := httptrace.ContextClientTrace(r.Context())
+	trace.GotConn(httptrace.GotConnInfo{Reused: true})
+	body, err := r.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	trace.GotConn(httptrace.GotConnInfo{})
+	for range 2 {
+		time.Sleep(40 * time.Second)
+		if _, err = io.ReadFull(body, make([]byte, 1)); err != nil {
+			return nil, err
+		}
+		if r.Context().Err() != nil {
+			return nil, r.Context().Err()
+		}
+	}
+	trace.WroteRequest(httptrace.WroteRequestInfo{})
+	return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+}
+
+// TestReplayUploadProgress 验证重发正文仍按实际取数刷新上传期限。
+func TestReplayUploadProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://example.invalid", strings.NewReader("ab"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err, phase := doUpstream(&http.Client{Transport: replayUpload{}}, req, 1, cancel)
+		if err != nil {
+			t.Fatalf("持续上传被中止，阶段 %s: %v", phase, err)
+		}
+		defer resp.Body.Close()
+	})
+}

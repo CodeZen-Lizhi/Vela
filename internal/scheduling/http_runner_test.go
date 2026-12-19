@@ -30,12 +30,14 @@ func TestUpstreamConnectionError(t *testing.T) {
 	}
 }
 
-// TestResponsesLargePrelude 验证携带指令和工具定义的双事件前奏可完整转发，错误与缺失终态仍不会提交。
+// TestResponsesLargePrelude 验证携带指令和工具定义的准备事件和空输出项可完整转发，错误与缺失终态仍不会提交。
 func TestResponsesLargePrelude(t *testing.T) {
 	var prelude strings.Builder
 	for _, kind := range []string{"response.created", "response.in_progress"} {
 		prelude.WriteString("event: " + kind + "\ndata: {\"type\":\"" + kind + "\",\"response\":{\"status\":\"in_progress\",\"instructions\":\"" + strings.Repeat("i", 22000) + "\",\"tools\":[{\"description\":\"" + strings.Repeat("t", 27000) + "\"}]}}\n\n")
 	}
+	prelude.WriteString("data: " + `{"type":"response.output_item.added","item":{"type":"message","content":[]}}` + "\n\n")
+	prelude.WriteString("data: " + `{"type":"response.output_item.done","item":{"type":"reasoning","summary":[]}}` + "\n\n")
 	for _, tc := range []struct {
 		// name 标识终态场景；ending 是原始事件；success 是预期成功与提交状态。
 		name, ending string
@@ -241,5 +243,24 @@ func TestSSEEventIsBounded(t *testing.T) {
 	result, err := runner.Run(context.Background(), Candidate{Provider: providers.Provider{URL: server.URL}, Model: "m"}, ExecutionRequest{Request: Request{Protocol: "openai:chat"}, Path: "/v1/chat/completions", Body: []byte(`{}`), Stream: true}, "key", &output)
 	if err == nil || result.Outcome.Penalty != Heavy || result.Committed || output.Len() != 0 {
 		t.Fatalf("无界前奏未被拒绝: %+v %v", result, err)
+	}
+}
+
+// TestResponsesItemCommit 验证真实输出、未知内容、工具及 WebSocket 不因空前奏优化而推迟提交。
+func TestResponsesItemCommit(t *testing.T) {
+	for _, item := range []string{
+		`{"type":"message","content":[{"type":"output_text","text":"ok"}]}`,
+		`{"type":"message","content":[{"type":"future_part"}]}`,
+		`{"type":"reasoning","encrypted_content":"opaque"}`,
+		`{"type":"function_call","arguments":""}`,
+	} {
+		var state streamTerminal
+		if !state.observe("openai:responses", "", `{"type":"response.output_item.added","item":`+item+`}`) {
+			t.Errorf("未及时提交 %s", item)
+		}
+	}
+	ws := streamTerminal{commitSetup: true}
+	if !ws.observe("openai:responses", "", `{"type":"response.output_item.added","item":{"type":"message","content":[]}}`) {
+		t.Error("WebSocket 提交边界改变")
 	}
 }

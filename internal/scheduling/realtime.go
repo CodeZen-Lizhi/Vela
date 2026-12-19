@@ -83,7 +83,7 @@ func (r *HTTPRunner) runRealtime(ctx context.Context, c Candidate, req Execution
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		result.Outcome.Penalty = Heavy
+		result.Outcome.Penalty = transportPenalty(err)
 		if response != nil {
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
 			result.Outcome = classifyHTTP(response.StatusCode, body)
@@ -94,7 +94,7 @@ func (r *HTTPRunner) runRealtime(ctx context.Context, c Candidate, req Execution
 		} else if expired {
 			result.Outcome.Penalty = Light
 		}
-		result.Retryable = req.RetrySafe && (result.Outcome.Penalty == Heavy || result.Outcome.Penalty == Light)
+		result.Retryable = req.RetrySafe && (response == nil || result.Outcome.Penalty == Heavy || result.Outcome.Penalty == Light)
 		return result, fmt.Errorf("Realtime 上游握手失败（%d）", result.Status)
 	}
 	defer upstream.CloseNow()
@@ -185,7 +185,7 @@ func relayRealtime(ctx context.Context, upstream *websocket.Conn, req ExecutionR
 	if !first.upstream {
 		return result, context.Canceled
 	}
-	result.Outcome.Penalty = Heavy
+	result.Outcome.Penalty = transportPenalty(first.err)
 	return result, errors.New("Realtime 上游连接异常中断")
 }
 

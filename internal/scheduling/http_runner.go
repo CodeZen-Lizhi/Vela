@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CodeZen-Lizhi/vela/internal/outbound"
 	"github.com/CodeZen-Lizhi/vela/internal/records"
 )
 
@@ -32,7 +31,7 @@ type HTTPRunner struct {
 
 // NewHTTPRunner 创建默认直连、禁止携带凭据跟随重定向的客户端。
 func NewHTTPRunner() *HTTPRunner {
-	return &HTTPRunner{Client: &http.Client{Transport: outbound.Transport(nil), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &HTTPRunner{Client: &http.Client{Transport: GatewayTransport(nil), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 // Close 释放默认客户端的空闲连接，不取消已经在执行的请求。
@@ -156,7 +155,7 @@ func (r *HTTPRunner) Run(ctx context.Context, c Candidate, req ExecutionRequest,
 			return result, ctx.Err()
 		}
 		result.Retryable = true
-		result.Outcome.Penalty = Heavy
+		result.Outcome.Penalty = transportPenalty(err)
 		if expired != "" {
 			err = attemptTimeout(&result, expired, first)
 			return result, err
@@ -211,7 +210,7 @@ func (r *HTTPRunner) Run(ctx context.Context, c Candidate, req ExecutionRequest,
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		result.Outcome.Penalty = Heavy
+		result.Outcome.Penalty = transportPenalty(err)
 		if errors.Is(attemptCtx.Err(), context.DeadlineExceeded) {
 			result.Outcome.Penalty = Light
 			result.Status = 504
@@ -268,6 +267,9 @@ func upstreamConnectionError(cause error, secret string) error {
 
 // classifyHTTP 只读取顶层错误信封，不把生成文字中的错误码当作凭据失效证明。
 func classifyHTTP(status int, data []byte) Outcome {
+	if status == http.StatusProxyAuthRequired {
+		return Outcome{}
+	}
 	var body struct {
 		Error *struct {
 			Code   json.RawMessage `json:"code"`
@@ -527,7 +529,23 @@ func (s *streamTerminal) observe(protocol, event, data string) bool {
 		}
 		useful := responsesEventOutput(kind, body)
 		s.useful = s.useful || useful
-		return useful || s.commitSetup && s.responseID != "" && (kind == "response.created" || kind == "response.in_progress") || kind == "response.output_item.added" || kind == "response.output_item.done"
+		if kind == "response.output_item.added" || kind == "response.output_item.done" {
+			// HTTP 空消息和空推理项仍属前奏。工具、未知项及 WebSocket 保留原提交边界，避免重放。
+			item, _ := body["item"].(map[string]any)
+			if useful || s.commitSetup || (item["type"] != "message" && item["type"] != "reasoning") {
+				return true
+			}
+			// 未识别的非空内容也原样提交，避免把新类型的输出当成空容器。
+			for _, key := range []string{"content", "summary"} {
+				if value := item[key]; value != nil {
+					if parts, ok := value.([]any); !ok || len(parts) > 0 {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		return useful || s.commitSetup && s.responseID != "" && (kind == "response.created" || kind == "response.in_progress")
 	case "anthropic", "claude:messages":
 		kind, _ := body["type"].(string)
 		if kind == "" {
@@ -694,7 +712,7 @@ func forwardEventStream(ctx context.Context, body io.Reader, w io.Writer, protoc
 		}
 	}
 	if scanner.Err() != nil || state.failed || !state.finished || !state.useful && !state.allowEmpty {
-		result.Outcome.Penalty = Heavy
+		result.Outcome.Penalty = transportPenalty(scanner.Err())
 		if state.failure.Penalty != Neutral {
 			state.failure.RetryAfter, state.failure.RetryAfterSet = result.Outcome.RetryAfter, result.Outcome.RetryAfterSet
 			result.Outcome = state.failure

@@ -94,6 +94,16 @@ func doUpstream(client *http.Client, call *http.Request, first int, cancel conte
 	s.mu.Unlock()
 	if call.Body != nil && call.Body != http.NoBody {
 		call.Body = watchedBody{call.Body, s}
+		// Transport 换连接时会重新取得正文，继续观察重发进展，不改变可重试条件。
+		if getBody := call.GetBody; getBody != nil {
+			call.GetBody = func() (io.ReadCloser, error) {
+				body, err := getBody()
+				if err != nil {
+					return nil, err
+				}
+				return watchedBody{body, s}, nil
+			}
+		}
 	}
 	trace := &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) {
@@ -127,7 +137,6 @@ func attemptTimeout(result *AttemptResult, phase string, first int) error {
 	result.Outcome.Penalty = Neutral
 	switch phase {
 	case "connect":
-		result.Outcome.Penalty = Heavy
 		return fmt.Errorf("获取上游连接超时（%s）", uploadIdle)
 	case "send":
 		return fmt.Errorf("上传请求停滞（%s 无发送进展）", uploadIdle)

@@ -151,7 +151,7 @@ func (r *HTTPRunner) runWebSocket(ctx context.Context, c Candidate, req Executio
 				return result, ctx.Err()
 			}
 			result.Retryable = true
-			result.Outcome.Penalty = Heavy
+			result.Outcome.Penalty = transportPenalty(err)
 			if response != nil {
 				captured, _ := finish(response, nil)
 				data, _ := io.ReadAll(captured.Body)
@@ -159,10 +159,10 @@ func (r *HTTPRunner) runWebSocket(ctx context.Context, c Candidate, req Executio
 				result.Status = response.StatusCode
 				result.Outcome = classifyHTTP(result.Status, data)
 				result.Outcome.RetryAfter, result.Outcome.RetryAfterSet = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
-				if result.Outcome.Penalty == Neutral {
+				if result.Outcome.Penalty == Neutral && result.Status != http.StatusProxyAuthRequired {
 					result.Outcome.Penalty = Heavy
 				}
-				result.Retryable = result.Outcome.Penalty == Heavy || result.Outcome.Penalty == Light
+				result.Retryable = result.Status == http.StatusProxyAuthRequired || result.Outcome.Penalty == Heavy || result.Outcome.Penalty == Light
 			} else {
 				_, _ = finish(nil, err)
 				if expired {
@@ -209,7 +209,7 @@ func (r *HTTPRunner) runWebSocket(ctx context.Context, c Candidate, req Executio
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		result.Outcome.Penalty = Heavy
+		result.Outcome.Penalty = transportPenalty(err)
 		result.Retryable = req.PreviousResponseID == ""
 		return result, errors.New("发送上游 WebSocket 请求失败")
 	}
