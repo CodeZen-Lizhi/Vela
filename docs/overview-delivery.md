@@ -1,6 +1,6 @@
 # 总览接入记录
 
-2026-11-13，在 `preview-page` worktree 基于同步后的代码实施。需求依据为 [UI 原型要求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/ui-prototype.md) 的总览相关正文及“Vela 总览正式接入”节，统计身份、保留及固定时区沿用 plan.md R13、R19～R21，关注沿用 R44。
+2026-11-13，在 `preview-page` worktree 基于同步后的代码实施。需求依据为 [UI 原型要求](requirements/ui-prototype.md) 的总览相关正文及“Vela 总览正式接入”节，统计身份、保留及固定时区沿用 plan.md R13、R19～R21，关注沿用 R44。
 
 ## 实现
 
@@ -53,7 +53,7 @@ Ego 浏览器加载实际总览组件和合成快照，1200×800、820×600 与 
 
 证据位于 `.cache/business-e2e-overview/date-range-real-820.png`、`date-range-popover-1180.png`、`date-range-applied-1180.png`、`date-range-820-final.png`、`date-range-390-final.png` 和 `date-range-dark-1180.png`。本轮验证开发桌面应用及真实本地统计，未替换日常安装包，也未访问外部供应商。
 
-需求同步：已更新 [UI 原型要求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/ui-prototype.md) 的“Vela 总览时间范围单入口”条款。
+需求同步：已更新 [UI 原型要求](requirements/ui-prototype.md) 的“Vela 总览时间范围单入口”条款。
 
 ## 2026-11-13 时间范围弹层尺寸收紧
 
@@ -63,7 +63,7 @@ Ego 浏览器加载实际总览组件和合成快照，1200×800、820×600 与 
 
 证据位于 `.cache/business-e2e-overview/date-range-compact-820.png`、`date-range-compact-390.png`、`date-range-compact-dark-1180.png` 和 `date-range-compact-native-1180.png`。
 
-需求同步：已同步 [UI 原型要求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/ui-prototype.md) 的“Vela 总览时间范围单入口（2026-11-13，当前有效）”条款，新增紧凑浮层、28px 日期点击区域及 820×600 下不超过视口 75% 的验收。
+需求同步：已同步 [UI 原型要求](requirements/ui-prototype.md) 的“Vela 总览时间范围单入口（2026-11-13，当前有效）”条款，新增紧凑浮层、28px 日期点击区域及 820×600 下不超过视口 75% 的验收。
 
 ## 2026-11-13 汇总卡展示简化
 
@@ -209,7 +209,7 @@ Go边界测试覆盖刚好容纳1200×800、小工作区、1049×633用户尺寸
 
 ## 2026-11-19：主页面共享布局
 
-需求依据：[PL 全页面共享布局](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/page-layout.md) PL-R01～R04、PL-A；总方案与UI需求已引用。共享app-main取消1280px居中上限，全部主页面使用相同页头、边距和剩余空间。移除验证页1040px独立上限、记录页6px间距及标题同行规则。总览、调度、设置的内容在页头下独立滚动；四个列表保留数据区滚动，提示与错误进入白框，避免状态改变时推动外框。内部列宽仍沿用LC上限，不把剩余宽度强塞进名称列。
+需求依据：[PL 全页面共享布局](requirements/page-layout.md) PL-R01～R04、PL-A；总方案与UI需求已引用。共享app-main取消1280px居中上限，全部主页面使用相同页头、边距和剩余空间。移除验证页1040px独立上限、记录页6px间距及标题同行规则。总览、调度、设置的内容在页头下独立滚动；四个列表保留数据区滚动，提示与错误进入白框，避免状态改变时推动外框。内部列宽仍沿用LC上限，不把剩余宽度强塞进名称列。
 
 Ego隔离入口加载实际App和七个主页面，使用合成RPC快照、无用户库或网关：1049×633、1200×800、1800×800、1920×1000、820×600共35项，内容区域四边在同一尺寸下完全一致、页面无横向溢出；1200及1049宽下供应商/记录无横滚，820仅表内横滚。三种宽度四个列表延迟300ms及读取失败共24项，完成窗口缩放后采样的外框边界稳定、失败反馈可见。另在1200宽确认四页请求进行中与完成后边界完全一致。原生MyGo WebView在1200×800与1800×800逐页检查七个主页面，外框边界一致，无页面横向溢出，列表无横滚。证据位于 `.cache/unified-layout/browser.json`、`stability.json`、`loading.json`、`native-checks.json`、`native-wide-checks.json`及对应截图。设置提醒草稿99在分类往返后保留；侧栏键盘调至约240px，1200宽的两张列表无横滚；820×600下设置内容可纵向滚动，保存按钮可达，见`interactions.json`。
 

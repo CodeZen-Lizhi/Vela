@@ -1,6 +1,6 @@
 # 模型验证开发与验收记录
 
-- 分支：`codex/model-verification`；需求依据：[模型验证需求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/model-verification.md)。
+- 分支：`codex/model-verification`；需求依据：[模型验证需求](requirements/model-verification.md)。
 - 内置固定提交的 lm-detector Go 核心及匹配的离线数据，不直接依赖 SDK，不引入新运行时或 Go 依赖。第三方来源、许可、数据 hash 和一致性 fixture 说明见 [核心说明](../internal/verification/fingerprint/README.md)。
 - 验证页提供逐行固定目标计划、单轮任务、取消、三类列表结论、真实报告候选/置信度/原始回答；SQLite 外键按供应商、Key、供应商模型关联及统一模型局部删除。
 - 开启不立即运行，手动不重置周期；宿主转发系统睡眠/唤醒事件，睡眠取消在途、退出停止任务，恢复及重启不补测。
@@ -28,7 +28,7 @@
 - 用户指出总览“模型验证存在差异”右侧显示的是难以理解的英文算法说明。原实现直接展示报告的 `reason`，其中“Confidence is a closed-set probability within the reference bank.”只是通用置信度口径，不是产生差异的原因。
 - 总览差异提醒改为显示供应商 / Key / 模型路径和 `VerificationReport.time` 对应的实际完成时间，并复用模型验证页的时间格式。提醒继续保持只读，不新增跨页跳转。
 - Ego 运行完整 App 与固定验证快照：1200×800、820×600、390×600 均显示“最近检测 2026/11/13 22:32:57”，不再出现英文说明，页面无横向溢出；模型验证页同一报告显示相同时间。截图位于 `.cache/attention-time/attention-1200x800.png`、`attention-820x600.png`、`attention-390x600.png` 和 `verification-1200.png`。
-- 需求同步至 [模型验证需求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/model-verification.md) 的 MV-R11、MV-A25，以及 [UI 原型要求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/ui-prototype.md) 的“Vela 总览正式接入”关注条款。`npm run check` 为 0 错误/0 警告。
+- 需求同步至 [模型验证需求](requirements/model-verification.md) 的 MV-R11、MV-A25，以及 [UI 原型要求](requirements/ui-prototype.md) 的“Vela 总览正式接入”关注条款。`npm run check` 为 0 错误/0 警告。
 
 ## 预期参考模型（2026-11-12）
 
@@ -56,7 +56,7 @@
 ## 计划卡精简为最近执行与链路数（2026-11-13）
 
 - 用户根据截图中“检测内容”列表确认，检测计划卡不再展示模型、Key、请求协议、思考强度或单条状态，只显示供应商、自动运行配置、启停、最近执行时间和已配置链路数；全局检测任务条继续显示运行中的真实目标与样本进度。
-- 需求同步至 [模型验证需求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/model-verification.md) 的 MV-R01、MV-R03、MV-A16、MV-A24。
+- 需求同步至 [模型验证需求](requirements/model-verification.md) 的 MV-R01、MV-R03、MV-A16、MV-A24。
 - Chromium 运行实际 `VerificationPage` 组件并使用固定只读快照核对：1200px 三列、820px 两列；三张计划卡均只出现“最近执行”和“已配置链路”，分别显示未执行/2 条、最近执行/1 条、最近执行/5 条；页面不含“检测内容”、模型、Key、协议、思考强度或单条状态，820px 页面无横向溢出，Vite 错误覆盖层不存在。证据位于 `.cache/verification-plan-preview/preview-1200-light-final.png` 与 `.cache/verification-plan-preview/preview-820-light-final.png`。
 - `svelte-check` 0 错误、0 警告；前端生产构建通过，仅保留既有单 JS 分块大于 500kB 提示。浏览器使用固定 MyGo 响应替身，未重新执行真实检测或原生 WebView 组合验收。
 - 根据用户对计划页工具栏“筛选器独占第二行、左侧大量留白”的反馈，检测计划页签改为单行工具栏：页签在左，供应商筛选和创建操作靠右。Chromium 运行实际组件，1200px 与 820px 均为单行，工具栏高度分别为 61px、65px，页面无横向溢出；验证结果页签仍保留搜索、结论和供应商筛选，Vite 错误覆盖层不存在。证据位于 `.cache/verification-plan-preview/preview-toolbar-1200.png` 与 `.cache/verification-plan-preview/preview-toolbar-820.png`。
@@ -88,7 +88,7 @@
 - 业务结论层增加重复数字序列检查，评分核心、排名和原始置信度保持上游语义。真实 HTTP → 固定目标采样 → 完整评分 → SQLite 保存及重新初始化重读，覆盖完全重放、两条仅格式不同的回答、同一序列的不同长度前缀，均为证据不足，保留 69 个候选及三条样本，每组恰好三次出站。
 - `TestLiveRoundScoring` 改用三条不同的上游 fixture 回答，继续覆盖接近、差异、未知参考身份、首次 503 重试、报告替换和复测。临时 Go overlay 移除新增判定后，三类重放用例全部在业务断言处失败；启用时全部通过。
 - `go test ./internal/verification/... -count=1`、`go vet ./internal/verification/...`、`go test -race ./internal/verification -run 'TestLiveRound(RepeatedEvidence|Scoring)$' -count=1` 通过。固定输入仍只用于回归与一致性，不代表独立模型识别准确率；未进行收费上游、原生窗口或容量性能验收。
-- 需求依据为[模型验证需求](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/model-verification.md) MV-R06～R07、MV-A26～A27；独立留出评估仍未完成。
+- 需求依据为[模型验证需求](requirements/model-verification.md) MV-R06～R07、MV-A26～A27；独立留出评估仍未完成。
 
 ## 2026-11-19：模型验证主表列宽统一
 

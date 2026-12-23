@@ -4,7 +4,7 @@
 
 ## 依据与范围
 
-以 Aether 的 `docs/tasks/11-07-desktop-rewrite/provider-management.md`、旧版业务代码和用户确认的新 UI 为依据。未明确修改的业务按旧版迁移。
+以 [provider-management.md](requirements/provider-management.md)、旧版业务代码和用户确认的新 UI 为依据。未明确修改的业务按旧版迁移。
 
 本轮完成供应商配置、Key、模型关联/权限/有序映射及账户查询的 Go/MyGo + Svelte 闭环。原工作目录存在未提交基础实现，Worktree 复制其源码作为开发基线；原目录不变，因此本分支相对 HEAD 的全部差异并非都来自本轮。开发交付时尚未提交；本次按用户要求保留主分支已有实现并整合供应商代码，本地合并，不 push。
 
@@ -169,7 +169,7 @@ Ego浏览器以实际ProvidersPage、共享组件和隔离MyGo服务样本，在
 
 ## 2026-11-19：共享列宽预算
 
-需求改为引用 Aether `docs/tasks/11-07-desktop-rewrite/list-column-layout.md`（LC-R01～R04/LC-A）。主列表移除1080px最小宽度、名称22%和Key独占剩余空间规则，复用 `frontend/src/lib/list-layout` 的内容测量与预算分配。名称按内容所需宽度取值，有像素下限和百分比/像素上限；短名仅有限舒展，余量留在居中表格外侧。余额超宽时在本列省略，完整值仍可通过已有查询提示读取。
+需求改为引用 [list-column-layout.md](requirements/list-column-layout.md)（LC-R01～R04/LC-A）。主列表移除1080px最小宽度、名称22%和Key独占剩余空间规则，复用 `frontend/src/lib/list-layout` 的内容测量与预算分配。名称按内容所需宽度取值，有像素下限和百分比/像素上限；短名仅有限舒展，余量留在居中表格外侧。余额超宽时在本列省略，完整值仍可通过已有查询提示读取。
 
 同一供应商名称集合冻结内容测量，搜索/筛选、后台刷新和状态变化不重测；增删及供应商改名才进入新周期。容器及侧栏缩放只重新分配已测量需求。无新增依赖，既有shadcn-svelte控件和主题不变。
 

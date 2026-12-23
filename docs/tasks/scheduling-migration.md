@@ -4,7 +4,7 @@
 
 ## 依据与范围
 
-以旧 Aether 真实调用链补全功能，以已确认的 Vela 调度需求覆盖明确差异。需求正文位于 `/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/scheduling.md`。
+以旧 Aether 真实调用链补全功能，以已确认的 Vela 调度需求覆盖明确差异。需求正文位于 [scheduling.md](../requirements/scheduling.md)。
 
 当前 Worktree 带入主目录必要的未提交模型、供应商、设置、桌面壳和策略页作为基线；主目录保留原样。本次新增行为主要在 `internal/scheduling`、`internal/app/scheduling*`、`internal/providers/routing.go` 和调度页面。开发时未提交、push 或合并；本次按用户要求将调度改动提交并合入本地主分支，不push。
 
@@ -66,7 +66,7 @@
 
 ## 2026-11-12：完整请求链路审查修复
 
-用户在对照 Aether 的完整链路审查后要求修复全部已确认问题。本批长期范围与验收已增量写入 Aether `docs/tasks/11-07-desktop-rewrite/plan.md` R54，并同步调度 SCH-R11/S08a、请求记录 RR-R04 以及模型管理、功能对照的相关入口。跨格式转换和私有原生账号能力继续服从既有取消范围。
+用户在对照 Aether 的完整链路审查后要求修复全部已确认问题。本批长期范围与验收已增量写入 [plan.md](../requirements/plan.md) R54，并同步调度 SCH-R11/S08a、请求记录 RR-R04 以及模型管理、功能对照的相关入口。跨格式转换和私有原生账号能力继续服从既有取消范围。
 
 修复合法工具终态误拒、Responses 历史 reasoning、Gemini 混合工具和工具结果兼容、必要业务头、同协议 SSE 同步聚合、错误体读断后的分类与回退、SSE 限流冷却、已提交流异常回传及逐尝试协议失败记录。音频聚合按解码字节拼接并累积转写；多行 SSE 诊断按完整事件脱敏，客户端传输保持完整。HTTP 请求支持 gzip、zlib/raw deflate、zstd；请求解码前后、同步响应及 SSE 单事件边界统一 128 MiB，正文快照仍独立有界。新增 `github.com/klauspost/compress v1.20.4` 只承担标准库未提供的 zstd 解码，许可证已核对。
 

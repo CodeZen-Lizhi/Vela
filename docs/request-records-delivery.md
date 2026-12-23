@@ -1,7 +1,7 @@
 # 请求记录开发与验收记录
 
 - 日期：2026-11-12；分支：`codex/request-records`；Worktree：`/Users/zhenglizhi/.codex/worktrees/request-records/Vela`。提交及合并状态以 Git 历史为准。
-- 需求依据：[RR：请求记录](/Users/zhenglizhi/otherProjects/Aether/docs/tasks/11-07-desktop-rewrite/request-records.md)。RR-Q01～RR-Q04 已按用户明确答复同步；价格舍入等跨模块未决项仍在 RR-Q05。
+- 需求依据：[RR：请求记录](requirements/request-records.md)。RR-Q01～RR-Q04 已按用户明确答复同步；价格舍入等跨模块未决项仍在 RR-Q05。
 - 沿用 Go、SQLite、MyGo 绑定、Svelte 和现有 shadcn-svelte 组件，无新增依赖。页面参照当前 Svelte Usage/UsageDetail 原型。
 
 ## 实现范围
@@ -436,7 +436,7 @@ Ego浏览器挂载实际RecordsPage及共享组件，以隔离MyGo服务样本�
 
 ## 2026-11-19：共享列宽预算
 
-需求改为引用 Aether `docs/tasks/11-07-desktop-rewrite/list-column-layout.md`（LC-R01～R04/LC-A）。移除1000px最小表宽、1040px页面上限和模型列取得所有剩余宽度的规则；九列复用共享内容测量/预算分配，保留现有控件、标签、倍率及两行结构。新查询成功且有内容后测量一次，查询失败不使用旧样本；翻页、刷新、实时插入及收尾不重测，查询条件变化或重新进入才开启周期。
+需求改为引用 [list-column-layout.md](requirements/list-column-layout.md)（LC-R01～R04/LC-A）。移除1000px最小表宽、1040px页面上限和模型列取得所有剩余宽度的规则；九列复用共享内容测量/预算分配，保留现有控件、标签、倍率及两行结构。新查询成功且有内容后测量一次，查询失败不使用旧样本；翻页、刷新、实时插入及收尾不重测，查询条件变化或重新进入才开启周期。
 
 Ego实际App外壳及页面组件在1200×800默认侧栏下容器与表格均973px，最后一列完整；240px侧栏容器901px仍无需横滚。1440/1800px有限舒展，1000/820px低于862px可读下限时仅列表横滚；长模型标签保持同行、表头/正文对齐、无页面横向溢出。插入及收尾前后列宽逐列一致；深色820px横滚后仍对齐。独立MyGo原生WebView的1200×800长记录及插入前后宽度一致、无横滚，使用隔离RPC样例而非用户真实请求。证据同 `.cache/column-budget/`。
 
@@ -460,7 +460,7 @@ Ego实际App壳隔离样例中，同一模型无标签/一枚/两枚标签测量
 
 验证：Svelte 检查 0 错误、0 警告，前端生产构建通过（保留既有大包体积提示）。Ego 在实际 RecordsPage/共享组件和隔离服务样例下检查 1200px 浅色及 820px 深色：雾画布与行边界一致，九列不变，页面无横向溢出，文字可辨。中央 120×60 像素样本在 1 秒内全部 7200 像素发生变化，透明度有 92 种取值，不存在固定白色中心。20 条活跃行共用一个 WebGL 上下文；减少动态效果后 500ms 内画布不变，新增活跃行也有静态雾；终态、切页后画布移除且上下文释放，重新进入恢复一个上下文；禁用 WebGL 后三条活跃行均使用静态背景。点击运行行仍打开正确请求详情。证据：`.cache/mist-acceptance/checks.json`、`light1200.png`、`dark820.png`。
 
-需求同步：已更新 Aether 权威 `docs/tasks/11-07-desktop-rewrite/request-records.md` 的 RR-R02 状态说明及 RR-A11，将旧“上下边缘缓慢漂移、中央留白”替换为整行自然雾蓝体积雾。该外部需求文件在本轮开始前已是未跟踪文件，未将其整份加入 Vela 提交。
+需求同步：已更新 [request-records.md](requirements/request-records.md) 的 RR-R02 状态说明及 RR-A11，将旧“上下边缘缓慢漂移、中央留白”替换为整行自然雾蓝体积雾。该外部需求文件在本轮开始前已是未跟踪文件，未将其整份加入 Vela 提交。
 
 范围限制：本轮仅前端效果，未改网关和数据库，未替换已安装 App，也未对原生 MyGo WebView 实测。
 
