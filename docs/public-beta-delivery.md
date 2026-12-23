@@ -236,3 +236,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1` 978 项、调度/供应商/请求记录/应用包 race 测试 610 项、前端展示测试 5 项、Svelte 0 错误/0 警告及安装器隔离测试均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过，两个平台发布元数据均为 `0.1.0-beta.31`、同一发布提交且源码状态干净。
 
 候选目录：`.cache/release-beta31/source-20261219/build/release/0.1.0-beta.31/darwin-arm64/`、`.cache/release-beta31/source-20261219/build/release/0.1.0-beta.31/windows-amd64/`；合并资产目录：`.cache/release-beta31-staging-20261219224412/`；公开下载校验记录：`.cache/release-beta31-public-20261219144726Z/`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
+
+## v0.1.0-beta.32 发布（2026-12-23）
+
+按用户要求继续发布供应用内更新，沿用本机签名构建与 GitHub Releases 分发流程，发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.32 。发布时间为北京时间 2026-12-23 22:13:37，draft=false、prerelease=true。标签源码为 `df6e893c956378e8fcc44756f594342e1d7d5045`，包含总览关注事项逐条系统通知与点击回访、模型目录与价格自动更新改为 1～8760 小时可配置并兼容旧分钟设置，以及 README、使用指南和项目需求与验收文档整理。从干净标签源码构建，未使用 allow-dirty。
+
+版本同步、许可校验、6 项发布脚本测试、`go test ./... -count=1` 979 项通过、应用/模型/设置/桌面入口 race 测试 257 项通过、通知逻辑测试 2 项、Svelte 0 错误/0 警告、安装器隔离测试及 `go vet ./...` 均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过，两个平台发布元数据均为 `0.1.0-beta.32`、同一发布提交且源码状态干净。
+
+候选目录：`.cache/release-beta32/source-20261223220928/build/release/0.1.0-beta.32/darwin-arm64/`、`.cache/release-beta32/source-20261223220928/build/release/0.1.0-beta.32/windows-amd64/`；合并资产目录：`.cache/release-beta32-staging-20261223221044/`；公开下载校验记录：`.cache/release-beta32-public-20261223141341Z/`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
