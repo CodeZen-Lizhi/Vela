@@ -33,8 +33,9 @@ type Store struct {
 	catalogResult  SyncResult
 	catalogError   error
 	catalogAuto    bool
-	catalogMinutes int
-	catalogWake    chan struct{}
+	// catalogHours 是自动检查的整小时间隔。
+	catalogHours int
+	catalogWake  chan struct{}
 	// catalogContext 属于模块生命周期；关闭时取消网络并等待共享任务结束。
 	catalogContext context.Context
 	catalogCancel  context.CancelFunc
@@ -66,7 +67,7 @@ func Open(path string, client *http.Client, catalogURL string) (*Store, error) {
 		client = http.DefaultClient
 	}
 	catalogContext, cancel := context.WithCancel(context.Background())
-	s := &Store{db: db, client: client, catalogURL: catalogURL, catalogContext: catalogContext, catalogCancel: cancel, catalogAuto: true, catalogMinutes: 10, catalogWake: make(chan struct{}, 1)}
+	s := &Store{db: db, client: client, catalogURL: catalogURL, catalogContext: catalogContext, catalogCancel: cancel, catalogAuto: true, catalogHours: 1, catalogWake: make(chan struct{}, 1)}
 	s.catalogState.Status = CatalogStatus{Source: catalogSource, Failures: []string{}}
 	s.loadCatalogCache(context.Background())
 	return s, nil

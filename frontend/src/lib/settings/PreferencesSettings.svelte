@@ -63,17 +63,17 @@
     }
   }
 
-  /** 分钟输入完成后立即保存整数；非法值不写入，失败恢复已保存的间隔。 */
-  async function updateModelMinutes(event: Event): Promise<void> {
+  /** 小时输入完成后立即保存整数；非法值不写入，失败恢复已保存的间隔。 */
+  async function updateModelHours(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
-    const minutes = input.valueAsNumber;
-    if (!input.validity.valid || !Number.isSafeInteger(minutes) || minutes < 1) {
-      error = "模型更新间隔请输入至少 1 分钟的整数。";
+    const hours = input.valueAsNumber;
+    if (!input.validity.valid || !Number.isSafeInteger(hours) || hours < 1 || hours > 8760) {
+      error = "模型更新间隔须为 1～8760 小时的整数。";
       input.reportValidity();
       return;
     }
-    await update({ modelUpdateMinutes: minutes });
-    input.value = String(saved.modelUpdateMinutes);
+    await update({ modelUpdateHours: hours });
+    input.value = String(saved.modelUpdateHours);
   }
 
   /** 向系统登记或取消开机启动，界面以系统返回的实际状态为准。 */
@@ -196,20 +196,21 @@
     />
   </div>
   <div class="setting-row">
-    <label id="model-minutes-label" for="model-update-minutes">模型更新间隔</label>
+    <label id="model-hours-label" for="model-update-hours">模型更新间隔</label>
     <InputGroup.Root class="w-32">
       <InputGroup.Input
-        id="model-update-minutes"
+        id="model-update-hours"
         type="number"
         min="1"
+        max="8760"
         step="1"
         required
-        value={saved.modelUpdateMinutes}
+        value={saved.modelUpdateHours}
         disabled={!desktop || busy || !saved.modelAutoUpdate}
-        aria-labelledby="model-minutes-label"
-        onchange={(event) => void updateModelMinutes(event)}
+        aria-labelledby="model-hours-label"
+        onchange={(event) => void updateModelHours(event)}
       />
-      <InputGroup.Addon align="inline-end"><InputGroup.Text>分钟</InputGroup.Text></InputGroup.Addon>
+      <InputGroup.Addon align="inline-end"><InputGroup.Text>小时</InputGroup.Text></InputGroup.Addon>
     </InputGroup.Root>
   </div>
 </section>

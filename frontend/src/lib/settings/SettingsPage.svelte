@@ -35,7 +35,7 @@
       backgroundEntry: "menu",
       dashboardSeconds: 10,
       modelAutoUpdate: true,
-      modelUpdateMinutes: 10,
+      modelUpdateHours: 1,
     },
     openAtLogin: false,
     gateway: { port: 18080 },

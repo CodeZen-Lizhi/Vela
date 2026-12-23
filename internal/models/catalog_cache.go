@@ -99,12 +99,12 @@ func (s *Store) CatalogStatus() CatalogStatus {
 	return status
 }
 
-// ConfigureCatalogUpdates 立即应用自动更新策略并唤醒任务；关闭后不再发起自动联网。
-func (s *Store) ConfigureCatalogUpdates(enabled bool, minutes int) {
+// ConfigureCatalogUpdates 立即应用以小时计的自动更新策略并唤醒任务；关闭后不再发起自动联网。
+func (s *Store) ConfigureCatalogUpdates(enabled bool, hours int) {
 	s.mu.Lock()
 	s.catalogAuto = enabled
-	if minutes > 0 {
-		s.catalogMinutes = minutes
+	if hours > 0 {
+		s.catalogHours = hours
 	}
 	s.mu.Unlock()
 	select {
@@ -133,7 +133,7 @@ func (s *Store) RunCatalogUpdates(ctx context.Context) error {
 // CheckCatalog 仅在开启且到期时异步启动检查；多个入口共用同一个网络任务。
 func (s *Store) CheckCatalog() CatalogStatus {
 	s.mu.Lock()
-	due := s.catalogAuto && !s.closed && s.catalogURL != "" && (s.catalogAttempt.IsZero() || time.Since(s.catalogAttempt) >= time.Duration(s.catalogMinutes)*time.Minute)
+	due := s.catalogAuto && !s.closed && s.catalogURL != "" && (s.catalogAttempt.IsZero() || time.Since(s.catalogAttempt) >= time.Duration(s.catalogHours)*time.Hour)
 	if due && s.catalogFlight == nil {
 		s.startCatalogRefreshLocked()
 	}

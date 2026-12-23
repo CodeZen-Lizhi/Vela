@@ -365,8 +365,8 @@ export interface GeneralSettings {
   dashboardSeconds: number;
   /** ModelAutoUpdate 是否后台更新模型目录及未修改的来源价格，默认开启。 */
   modelAutoUpdate: boolean;
-  /** ModelUpdateMinutes 自动检查间隔，单位分钟，至少为 1；关闭时仍保留。 */
-  modelUpdateMinutes: number;
+  /** ModelUpdateHours 自动检查间隔，单位小时，范围 1～8760；关闭时仍保留。 */
+  modelUpdateHours: number;
 }
 
 /** ImagePrice 按尺寸和质量给出每张美元价格；像素区间通过 MinPixels/MaxPixels 表达。 */

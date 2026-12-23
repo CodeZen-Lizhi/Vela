@@ -180,7 +180,15 @@ func TestCatalogAutomaticPolicy(t *testing.T) {
 		t.Fatal("fresh cache requested again")
 	}
 	s.mu.Lock()
-	s.catalogAttempt = time.Now().Add(-8 * time.Minute)
+	s.catalogAttempt = time.Now().Add(-6 * time.Hour)
+	s.mu.Unlock()
+	s.CheckCatalog()
+	waitCatalog(t, s)
+	if calls.Load() != 1 {
+		t.Fatal("checked before the configured hour interval elapsed")
+	}
+	s.mu.Lock()
+	s.catalogAttempt = time.Now().Add(-8 * time.Hour)
 	s.mu.Unlock()
 	s.CheckCatalog()
 	waitCatalog(t, s)
@@ -189,7 +197,7 @@ func TestCatalogAutomaticPolicy(t *testing.T) {
 	}
 	s.ConfigureCatalogUpdates(false, 7)
 	s.mu.Lock()
-	s.catalogAttempt = time.Now().Add(-time.Hour)
+	s.catalogAttempt = time.Now().Add(-8 * time.Hour)
 	s.mu.Unlock()
 	s.CheckCatalog()
 	if calls.Load() != 2 {

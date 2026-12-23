@@ -2,6 +2,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"regexp"
@@ -23,8 +24,31 @@ type GeneralSettings struct {
 	DashboardSeconds int `json:"dashboardSeconds"`
 	// ModelAutoUpdate 是否后台更新模型目录及未修改的来源价格，默认开启。
 	ModelAutoUpdate bool `json:"modelAutoUpdate"`
-	// ModelUpdateMinutes 自动检查间隔，单位分钟，至少为 1；关闭时仍保留。
-	ModelUpdateMinutes int `json:"modelUpdateMinutes"`
+	// ModelUpdateHours 自动检查间隔，单位小时，范围 1～8760；关闭时仍保留。
+	ModelUpdateHours int `json:"modelUpdateHours"`
+}
+
+// UnmarshalJSON 兼容旧版分钟配置，向上取整到小时以免升级后检查更频繁。
+func (g *GeneralSettings) UnmarshalJSON(data []byte) error {
+	type generalSettings GeneralSettings
+	value := struct {
+		*generalSettings
+		Hours         *int `json:"modelUpdateHours"`
+		LegacyMinutes *int `json:"modelUpdateMinutes"`
+	}{generalSettings: (*generalSettings)(g)}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value.Hours != nil {
+		g.ModelUpdateHours = *value.Hours
+	} else if value.LegacyMinutes != nil {
+		minutes := *value.LegacyMinutes
+		if minutes < 1 || minutes > 525600 {
+			return errors.New("旧版模型更新间隔须为 1～525600 分钟的整数")
+		}
+		g.ModelUpdateHours = (minutes + 59) / 60
+	}
+	return nil
 }
 
 // GatewaySettings 是本机网关的监听设置；监听地址固定为 127.0.0.1。
@@ -63,7 +87,7 @@ type AttentionSettings struct {
 
 // DefaultGeneral 返回常规设置默认值：浅色、关闭窗口继续运行、仅保留菜单栏入口。
 func DefaultGeneral() GeneralSettings {
-	return GeneralSettings{Appearance: "light", CloseAction: "background", BackgroundEntry: "menu", DashboardSeconds: 10, ModelAutoUpdate: true, ModelUpdateMinutes: 10}
+	return GeneralSettings{Appearance: "light", CloseAction: "background", BackgroundEntry: "menu", DashboardSeconds: 10, ModelAutoUpdate: true, ModelUpdateHours: 1}
 }
 
 // DefaultGateway 返回默认监听端口。
@@ -91,8 +115,8 @@ func (g GeneralSettings) Validate() error {
 	if g.DashboardSeconds != 10 && g.DashboardSeconds != 30 && g.DashboardSeconds != 60 {
 		return errors.New("总览刷新间隔只能是 10、30 或 60 秒")
 	}
-	if g.ModelUpdateMinutes < 1 || g.ModelUpdateMinutes > 525600 {
-		return errors.New("模型更新间隔须为 1～525600 分钟的整数")
+	if g.ModelUpdateHours < 1 || g.ModelUpdateHours > 8760 {
+		return errors.New("模型更新间隔须为 1～8760 小时的整数")
 	}
 	return nil
 }

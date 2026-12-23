@@ -243,7 +243,7 @@ func startApplication(dataDir string, isolated bool) error {
 	if general, err = preferences.General(context.Background()); err != nil {
 		log.Printf("读取常规设置失败，本次使用默认行为: %v", err)
 	}
-	store.ConfigureCatalogUpdates(general.ModelAutoUpdate, general.ModelUpdateMinutes)
+	store.ConfigureCatalogUpdates(general.ModelAutoUpdate, general.ModelUpdateHours)
 	catalogContext, stopCatalog := context.WithCancel(context.Background())
 	catalogDone := make(chan struct{})
 	defer func() { stopCatalog(); <-catalogDone }()

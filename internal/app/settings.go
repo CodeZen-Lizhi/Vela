@@ -66,7 +66,7 @@ func (s *VelaService) SaveGeneralSettings(ctx context.Context, value settings.Ge
 		return err
 	}
 	if s.models != nil {
-		s.models.ConfigureCatalogUpdates(value.ModelAutoUpdate, value.ModelUpdateMinutes)
+		s.models.ConfigureCatalogUpdates(value.ModelAutoUpdate, value.ModelUpdateHours)
 	}
 	if s.applyGeneral != nil {
 		s.applyGeneral(value)
