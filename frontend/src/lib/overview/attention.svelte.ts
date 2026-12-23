@@ -1,3 +1,4 @@
+import { attentionNotices } from "./notification";
 import { formatUSD } from "../currency.js";
 import { events, VelaService, type AttentionSettings, type DashboardKey, type VerificationReport } from "$lib/generated/mygo";
 import { isMyGo } from "mygo-runtime";
@@ -13,6 +14,8 @@ export interface AttentionItem {
   path: string; title: string; detail: string;
   /** 倍率变化的检测时间，Unix 毫秒；旧提醒缺失时显示时间未知。 */
   detectedAt?: number;
+  /** 降至零时使用专门的通知标题，不依赖展示文字判断。 */
+  zeroRate?: boolean;
 }
 /** 两次已知倍率之间的最近一次未读变化。 */
 interface RateChange {
@@ -31,7 +34,7 @@ interface Tracker {
 export const attention = $state({
   preferences: null as AttentionSettings | null,
   items: [] as AttentionItem[], providerCount: 0, ready: false,
-  error: "", loaded: false,
+  notificationError: "", error: "", loaded: false,
 });
 /** 存储身份固定于本机配置；观察数据不随用量时间范围变化。 */
 const storageKey = "vela-overview-rates-v1";
@@ -66,9 +69,14 @@ function filterItems(items: AttentionItem[], preferences: AttentionSettings): At
   return items.filter(item => preferences[item.kind.startsWith("rate-") ? "rate" : item.kind as "balance" | "difference" | "health"]);
 }
 
+/** 丢弃晚到的旧快照，避免并发刷新把倍率变化反向重放。 */
+let revision = 0;
+
 /** 读取启用调用链和当前结果，首次倍率只建基线，检测到变化时记录时间；未知、停用或删除后清除该身份。 */
 export async function refreshAttention(): Promise<void> {
+  const version = ++revision;
   const [settings, dashboard, verification] = await Promise.all([VelaService.settings(), VelaService.providerDashboard(), VelaService.verification()]);
+  if (version !== revision) return;
   const snapshot = dashboard.snapshot;
   const latestReports = new Map<string, VerificationReport>();
   for (const report of verification.reports) {
@@ -120,10 +128,13 @@ export async function refreshAttention(): Promise<void> {
     const change = before !== undefined && before !== key.multiplier ? { id: crypto.randomUUID(), before, after: key.multiplier, detectedAt: Date.now() } : tracker.changes[id];
     if (change) {
       next.changes[id] = change;
-      items.push({ id: change.id, kind: change.after > change.before ? "rate-up" : "rate-down", path, detectedAt: change.detectedAt, title: `Key 倍率${change.after > change.before ? "升高" : "降低"}`, detail: `${change.before}× → ${change.after}×` });
+      items.push({ id: change.id, zeroRate: change.after === 0, kind: change.after > change.before ? "rate-up" : "rate-down", path, detectedAt: change.detectedAt, title: `Key 倍率${change.after > change.before ? "升高" : "降低"}`, detail: `${change.before}× → ${change.after}×` });
     }
   }
   persist(next);
+  // 首次只建立基线，关闭期间的事项和已有未读都不补发。
+  const notices = attention.loaded && settings.attention.systemNotifications
+    ? attentionNotices(latestItems, filterItems(items, settings.attention)) : [];
   latestItems = items;
   attention.preferences = settings.attention;
   attention.items = filterItems(items, settings.attention);
@@ -131,6 +142,14 @@ export async function refreshAttention(): Promise<void> {
   attention.ready = ready;
   attention.loaded = true;
   attention.error = "";
+  if (notices.length) attention.notificationError = "";
+  for (const notice of notices) {
+    try {
+      await VelaService.notifyAttention(notice.title, notice.body);
+    } catch (cause) {
+      attention.notificationError = errorMessage(cause);
+    }
+  }
 }
 
 /** 倍率已读先持久化，失败保留当前事项并显示原因。 */
@@ -146,6 +165,8 @@ export function markRateRead(id: string): void {
 
 /** 设置编辑器保存成功后立即应用同一份偏好，不等待下轮刷新。 */
 export function applyAttentionPreferences(preferences: AttentionSettings): void {
+  revision++;
+  attention.notificationError = "";
   attention.preferences = preferences;
   attention.items = filterItems(latestItems, preferences);
 }

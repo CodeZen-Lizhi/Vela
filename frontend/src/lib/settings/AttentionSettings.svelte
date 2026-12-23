@@ -2,7 +2,8 @@
   import { Label } from "$lib/components/ui/label";
   import * as Alert from "$lib/components/ui/alert";
   import { untrack } from "svelte";
-  import { Activity, RotateCcw, ShieldAlert, TrendingUp, Wallet } from "@lucide/svelte";
+  import { attention, applyAttentionPreferences } from "$lib/overview/attention.svelte";
+  import { Bell, Activity, RotateCcw, ShieldAlert, TrendingUp, Wallet } from "@lucide/svelte";
   import { Button } from "$lib/components/ui/button";
   import { Switch } from "$lib/components/ui/switch";
   import * as InputGroup from "$lib/components/ui/input-group";
@@ -49,6 +50,7 @@
   );
   /** 任一开关或阈值与已保存值不同时才允许保存。 */
   const changed = $derived(
+    draft.systemNotifications !== saved.systemNotifications ||
     options.some((option) => draft[option.id] !== saved[option.id]) ||
       draft.balanceThreshold !== saved.balanceThreshold,
   );
@@ -71,6 +73,7 @@
     try {
       await VelaService.saveAttentionSettings(next);
       saved = next;
+      applyAttentionPreferences(next);
       draft = { ...next };
       notify("已保存总览提醒设置");
     } catch (cause) {
@@ -82,7 +85,7 @@
 
   /** 恢复四项开启和默认余额阈值，仍需保存后才生效。 */
   function restoreDefaults(): void {
-    draft = { balance: true, difference: true, health: true, rate: true, balanceThreshold: 10 };
+    draft = { systemNotifications: false, balance: true, difference: true, health: true, rate: true, balanceThreshold: 10 };
     error = "";
   }
 </script>
@@ -101,6 +104,16 @@
       只关注已启用的供应商、上游 Key 和可调用模型；全部关闭后总览不再显示该模块。
     </p>{/if}
     <div class="border-t">
+      <div class="attention-row">
+        <span class="attention-icon"><Bell class="size-[17px]" strokeWidth={1.7} aria-hidden="true" /></span>
+        <div class="min-w-0 flex-1">
+          <strong id="attention-system" class="text-[13px] font-medium">系统通知</strong>
+          <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Vela 在后台运行时也会提醒。开启时会发送测试通知，锁屏可能显示名称和金额。
+          </p>
+        </div>
+        <Switch class="mt-1" aria-labelledby="attention-system" bind:checked={draft.systemNotifications} disabled={!desktop || busy} />
+      </div>
       {#each options as option}
         {@const Icon = option.icon}
         <div class="attention-row">
@@ -148,9 +161,9 @@
       {/each}
     </div>
     <p class="mt-4 text-[11px] leading-relaxed text-muted-foreground">
-      仅控制总览展示，不会开启余额采集、模型验证或健康检查。总览按这里的已保存偏好显示。
+      总览和系统通知共用以上规则。想及时发现降价，请在「刷新与同步」开启 Key 信息定时刷新，建议间隔 3–5 分钟。
     </p>
-    {#if error}<Alert.Root variant="inline-error" class="mt-3"><Alert.Description>{error}</Alert.Description></Alert.Root>{/if}
+    {#if error || attention.notificationError}<Alert.Root variant="inline-error" class="mt-3"><Alert.Description>{error || attention.notificationError}</Alert.Description></Alert.Root>{/if}
     <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
       <Button
         variant="ghost"

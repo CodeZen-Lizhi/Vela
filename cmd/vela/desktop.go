@@ -48,6 +48,8 @@ func createMainWindow() *mygo.Window {
 	initial := initialWindowBounds(workArea)
 	width, height := initial.Width, initial.Height
 	options := mygo.WindowOptions{
+		// 隐藏窗口仍需接收账户刷新事件并计算关注事项，避免 WebKit 暂停页面。
+		Page:            mygo.PageOptions{BackgroundThrottling: mygo.ThrottlingOff},
 		Title:           "Vela",
 		X:               initial.X,
 		Y:               initial.Y,

@@ -73,6 +73,8 @@ type AccountRefresh struct {
 
 // AttentionSettings 是总览提醒的展示偏好，只控制展示，不启动采集或验证任务。
 type AttentionSettings struct {
+	// SystemNotifications 仅向本机通知中心发送新关注事项，旧设置默认关闭。
+	SystemNotifications bool `json:"systemNotifications"`
 	// Balance 是否展示供应商余额不足。
 	Balance bool `json:"balance"`
 	// Difference 是否展示模型验证差异。

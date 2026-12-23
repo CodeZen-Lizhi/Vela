@@ -16,7 +16,7 @@
   import AttentionSettings from "$lib/settings/AttentionSettings.svelte";
   import { errorMessage } from "$lib/settings/sections";
   import { events, VelaService, type OverviewSnapshot } from "$lib/generated/mygo";
-  import { attention, applyAttentionPreferences, markRateRead, refreshAttention } from "./attention.svelte";
+  import { attention, markRateRead, refreshAttention } from "./attention.svelte";
   import { cacheRate, usagePartsKnown, compact, dateKey, formatMetric, groupRows, heatDays, shiftDay, successRate, summarize, timeBuckets, type Dimension, type Metric } from "./data";
   import Trend from "./Trend.svelte";
   import Details from "./Details.svelte";
@@ -180,11 +180,6 @@
     guideDismissed = true;
     try { sessionStorage.setItem("vela-connect-dismissed", "1"); } catch { /* 存储不可用时仍允许当前页关闭提示。 */ }
   }
-  /** 保存成功后同步同一份偏好并通知，设置编辑器负责持久化与失败草稿。 */
-  function settingsSaved(message: string): void {
-    if (attention.preferences) applyAttentionPreferences(attention.preferences);
-    notify(message);
-  }
   /** 失败重试同时重读统计与关注事实，不访问上游。 */
   async function retry(): Promise<void> {
     requestRefresh?.();
@@ -284,4 +279,4 @@
 {#snippet costBasis()}<ToggleGroup.Root spacing={1} type="single" value={basis} onValueChange={value=>{if(value)basis=value;}} variant="segmented" size="xs" aria-label="费用口径"><ToggleGroup.Item value="standard">标准</ToggleGroup.Item><ToggleGroup.Item value="actual">实际</ToggleGroup.Item></ToggleGroup.Root>{/snippet}
 {#snippet attentionButton()}<Button  variant="ghost" size="icon-xs" aria-label="关注设置" aria-haspopup="dialog" onclick={()=>settingsOpen=true}><Settings2 /></Button>{/snippet}
 <Details bind:open={detailsOpen} rows={filtered} {period} bind:dimension />
-{#if attention.preferences}<Dialog.Root bind:open={settingsOpen}><Dialog.Content class="w-[min(640px,92vw)] max-w-[92vw] sm:max-w-[min(640px,92vw)]"><Dialog.Header><Dialog.Title>关注设置</Dialog.Title><Dialog.Description>与设置页共用提醒偏好，仅控制展示。</Dialog.Description></Dialog.Header><AttentionSettings compact bind:saved={attention.preferences} {desktop} notify={settingsSaved} /></Dialog.Content></Dialog.Root>{/if}
+{#if attention.preferences}<Dialog.Root bind:open={settingsOpen}><Dialog.Content class="max-h-[90vh] overflow-y-auto w-[min(640px,92vw)] max-w-[92vw] sm:max-w-[min(640px,92vw)]"><Dialog.Header><Dialog.Title>关注设置</Dialog.Title><Dialog.Description>与设置页共用提醒偏好，不会自动开启采集或验证。</Dialog.Description></Dialog.Header><AttentionSettings compact bind:saved={attention.preferences} {desktop} {notify} /></Dialog.Content></Dialog.Root>{/if}

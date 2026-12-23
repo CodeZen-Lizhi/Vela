@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -288,21 +289,22 @@ func startApplication(dataDir string, isolated bool) error {
 	applicationUpdates := updates.NewDesktop(buildinfo.Version)
 	defer applicationUpdates.Close()
 	service := app.NewVelaService(app.Options{
-		Updates:      applicationUpdates,
-		Records:      history,
-		Version:      buildinfo.Version,
-		Models:       store,
-		Providers:    upstreams,
-		Accounts:     accounts,
-		Settings:     preferences,
-		Scheduling:   policies,
-		Execution:    execution,
-		Verification: verifier,
-		ModelTests:   modelTests,
-		Credentials:  secrets,
-		Privacy:      protection,
-		ApplyGeneral: applyGeneral,
-		ApplyGateway: applyGateway,
+		NotifyAttention: showAttentionNotification,
+		Updates:         applicationUpdates,
+		Records:         history,
+		Version:         buildinfo.Version,
+		Models:          store,
+		Providers:       upstreams,
+		Accounts:        accounts,
+		Settings:        preferences,
+		Scheduling:      policies,
+		Execution:       execution,
+		Verification:    verifier,
+		ModelTests:      modelTests,
+		Credentials:     secrets,
+		Privacy:         protection,
+		ApplyGeneral:    applyGeneral,
+		ApplyGateway:    applyGateway,
 	})
 	mygo.Bind(service)
 	applicationUpdates.StartAutomatic()
@@ -334,6 +336,14 @@ func startApplication(dataDir string, isolated bool) error {
 		watchWindowVisibility(queryContext)
 		mainWindow = createMainWindow()
 		syncTray()
+	})
+	mygo.App.OnNotificationClick(func(id string) {
+		if strings.HasPrefix(id, "attention-") {
+			openMainWindow()
+			if err := attentionClicked.Broadcast(true); err != nil {
+				log.Printf("打开总览失败: %v", err)
+			}
+		}
 	})
 	mygo.App.OnWindowAllClosed(lastWindowClosed)
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })

@@ -41,6 +41,7 @@
     gateway: { port: 18080 },
     account: { enabled: false, minutes: 5, keyEnabled:false, keyMinutes:30, onVisible:false },
     attention: {
+      systemNotifications: false,
       balance: true,
       difference: true,
       health: true,

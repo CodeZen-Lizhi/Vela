@@ -1,9 +1,20 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { events } from "$lib/generated/mygo";
+  import { isMyGo } from "mygo-runtime";
+  import { onMount, tick } from "svelte";
   import OverviewPage from "$lib/overview/OverviewPage.svelte";
   import { observeAttention } from "$lib/overview/attention.svelte";
   // 关注状态由外壳持有，切页继续观察已知倍率变化。
   onMount(observeAttention);
+  // 原生通知点击后定位总览，保留倍率事项的未读状态。
+  onMount(() => {
+    if (!isMyGo()) return;
+    return events.attentionClicked.on(async () => {
+      page = "总览";
+      await tick();
+      document.querySelector(".overview-attention")?.scrollIntoView({ block: "center" });
+    });
+  });
   import { applicationUpdate, observeApplicationUpdate } from "$lib/settings/application-update.svelte";
   // 应用更新状态由外壳持续同步，侧栏在未进入设置时也能发现新版本。
   onMount(observeApplicationUpdate);

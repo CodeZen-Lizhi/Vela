@@ -46,9 +46,11 @@ type VelaService struct {
 	// verification 管理独立固定目标的指纹检测，不参与调度健康。
 	verification *verification.Manager
 	// credentials 是本机加密凭据存储；applyGeneral、applyGateway 让设置在桌面宿主立即生效。
-	credentials  *credentials.Store
-	applyGeneral func(settings.GeneralSettings)
-	applyGateway func(context.Context, settings.GatewaySettings) error
+	credentials *credentials.Store
+	// notifyAttention 由桌面宿主投递标题和摘要。
+	notifyAttention func(context.Context, string, string) error
+	applyGeneral    func(settings.GeneralSettings)
+	applyGateway    func(context.Context, settings.GatewaySettings) error
 }
 
 // Options 汇集桌面入口交给应用服务的依赖；生成绑定时只需要版本。
@@ -79,6 +81,8 @@ type Options struct {
 	Verification *verification.Manager
 	// Credentials 是桌面入口初始化的本机加密凭据存储。
 	Credentials *credentials.Store
+	// NotifyAttention 接入当前平台的系统通知。
+	NotifyAttention func(context.Context, string, string) error
 	// ApplyGeneral 让保存后的常规设置在窗口、菜单栏与 Dock 立即生效。
 	ApplyGeneral func(settings.GeneralSettings)
 	// ApplyGateway 让保存后的监听端口与访问密钥立即作用于本机网关。
@@ -102,22 +106,23 @@ type RuntimeInfo struct {
 // NewVelaService 创建应用服务并接收入口已打开的模块。
 func NewVelaService(o Options) *VelaService {
 	return &VelaService{
-		privacy:      o.Privacy,
-		updates:      o.Updates,
-		records:      o.Records,
-		startedAt:    time.Now(),
-		version:      o.Version,
-		models:       o.Models,
-		providers:    o.Providers,
-		accounts:     o.Accounts,
-		settings:     o.Settings,
-		scheduling:   o.Scheduling,
-		execution:    o.Execution,
-		verification: o.Verification,
-		modelTests:   o.ModelTests,
-		credentials:  o.Credentials,
-		applyGeneral: o.ApplyGeneral,
-		applyGateway: o.ApplyGateway,
+		privacy:         o.Privacy,
+		updates:         o.Updates,
+		records:         o.Records,
+		startedAt:       time.Now(),
+		version:         o.Version,
+		models:          o.Models,
+		providers:       o.Providers,
+		accounts:        o.Accounts,
+		settings:        o.Settings,
+		scheduling:      o.Scheduling,
+		execution:       o.Execution,
+		verification:    o.Verification,
+		modelTests:      o.ModelTests,
+		credentials:     o.Credentials,
+		notifyAttention: o.NotifyAttention,
+		applyGeneral:    o.ApplyGeneral,
+		applyGateway:    o.ApplyGateway,
 	}
 }
 

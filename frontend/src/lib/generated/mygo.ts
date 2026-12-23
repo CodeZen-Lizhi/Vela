@@ -95,6 +95,8 @@ export interface Attempt {
 
 /** AttentionSettings 是总览提醒的展示偏好，只控制展示，不启动采集或验证任务。 */
 export interface AttentionSettings {
+  /** SystemNotifications 仅向本机通知中心发送新关注事项，旧设置默认关闭。 */
+  systemNotifications: boolean;
   /** Balance 是否展示供应商余额不足。 */
   balance: boolean;
   /** Difference 是否展示模型验证差异。 */
@@ -1624,6 +1626,10 @@ export const VelaService = {
   modelCatalogStatus(): Promise<CatalogStatus> {
     return call("VelaService.ModelCatalogStatus");
   },
+  /** NotifyAttention 投递本轮新增事项摘要，关闭开关后忽略仍在途的刷新。 */
+  notifyAttention(title: string, body: string): Promise<void> {
+    return call("VelaService.NotifyAttention", title, body);
+  },
   /** Overview 返回长期小时汇总，通过供应商模块解密解析当前 Key 名称，不在统计 SQL 中读取配置密文。 */
   overview(): Promise<OverviewSnapshot> {
     return call("VelaService.Overview");
@@ -1932,4 +1938,6 @@ export const events = {
   providerKeyHealthChanged: event<string>("provider:key-health-changed"),
   /** verificationProgress 将合并后的检测样本进度推送给已打开页面。 */
   verificationProgress: event<VerificationProgress>("verification:progress"),
+  /** attentionClicked 让已打开的窗口切回总览，冷启动默认显示总览。 */
+  attentionClicked: event<boolean>("attention:clicked"),
 } as const;

@@ -124,7 +124,43 @@ func (s *VelaService) SaveAttentionSettings(ctx context.Context, value settings.
 	if err != nil {
 		return err
 	}
+	if value.SystemNotifications {
+		if err := value.Validate(); err != nil {
+			return err
+		}
+		previous, err := store.Attention(ctx)
+		if err != nil {
+			return err
+		}
+		// 在用户主动开启时请求权限，避免等到后台第一次降价才询问。
+		if !previous.SystemNotifications {
+			if err := s.deliverAttention(ctx, "Vela 通知测试", "点击通知可打开总览，查看需要关注的事项。"); err != nil {
+				return err
+			}
+		}
+	}
 	return store.SaveAttention(ctx, value)
+}
+
+// NotifyAttention 投递本轮新增事项摘要，关闭开关后忽略仍在途的刷新。
+func (s *VelaService) NotifyAttention(ctx context.Context, title, body string) error {
+	store, err := s.settingsStore()
+	if err != nil {
+		return err
+	}
+	prefs, err := store.Attention(ctx)
+	if err != nil || !prefs.SystemNotifications {
+		return err
+	}
+	return s.deliverAttention(ctx, title, body)
+}
+
+// deliverAttention 统一处理桌面宿主缺失的情况。
+func (s *VelaService) deliverAttention(ctx context.Context, title, body string) error {
+	if s.notifyAttention == nil {
+		return errors.New("当前环境不支持系统通知")
+	}
+	return s.notifyAttention(ctx, title, body)
 }
 
 // accessKey 从本机加密存储读取网关访问密钥；尚未设置时返回空字符串。
