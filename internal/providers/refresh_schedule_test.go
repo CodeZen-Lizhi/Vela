@@ -18,22 +18,28 @@ func TestIndependentRefreshCycles(t *testing.T) {
 	var balances, keys atomic.Int32
 	var fail atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/usage" {
-			balances.Add(1)
-		} else if r.URL.Path == "/v1/sub2api/billing" {
-			keys.Add(1)
-		} else {
-			w.WriteHeader(404)
-			return
-		}
 		if fail.Load() {
 			w.WriteHeader(503)
 			return
 		}
-		if r.URL.Path == "/v1/usage" {
-			fmt.Fprint(w, `{"remaining":8}`)
-		} else {
-			fmt.Fprint(w, `{"effective_rate_multiplier":0.75}`)
+		// 委托给共享桩逻辑不方便，直接内联固定响应并计数。
+		switch r.URL.Path {
+		case "/api/v1/auth/refresh":
+			fmt.Fprint(w, `{"data":{"access_token":"{{TOKEN_tknrjcl6sm37dki2}}"}}`)
+		case "/api/v1/auth/me":
+			balances.Add(1)
+			fmt.Fprint(w, `{"data":{"balance":8,"points":0}}`)
+		case "/api/v1/subscriptions/summary":
+			fmt.Fprint(w, `{"data":{}}`)
+		case "/api/v1/keys":
+			keys.Add(1)
+			fmt.Fprint(w, `{"data":{"total":1,"items":[{"key":"fixture-key","name":"remote-name","group_id":1}]}}`)
+		case "/api/v1/groups/rates":
+			fmt.Fprint(w, `{"data":{"1":0.75}}`)
+		case "/api/v1/groups/available":
+			fmt.Fprint(w, `{"data":[{"id":1,"name":"g"}]}`)
+		default:
+			w.WriteHeader(404)
 		}
 	}))
 	defer server.Close()
@@ -41,18 +47,23 @@ func TestIndependentRefreshCycles(t *testing.T) {
 	ctx := context.Background()
 	var notifications atomic.Int32
 	a.OnBackgroundRefresh = func() { notifications.Add(1) }
-	if _, err := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "fixture"}}); err != nil {
+	if _, err := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "fixture-rt-0"}}); err != nil {
 		t.Fatal(err)
 	}
 	k, err := a.store.CreateKey(ctx, p.ID, keyDraft("manual-name", "fixture-key", 1))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "manual", MultiplierSource: "upstream"}); err != nil {
-		t.Fatal(err)
-	}
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "manual", MultiplierSource: "upstream"})
+	// 先同步一次确认自动倍率 0.75 可用，再重置计数器验证定时周期。
+	a.SyncProviderAccounts(ctx, p.ID, false, true)
+	keys.Load()
+	time.Sleep(20 * time.Millisecond)
+	waitForKeyQuery(t, a, k.ID, func(q ProviderKeyQuery) bool { return q.MultiplierStatus.State == "success" })
+	time.Sleep(50 * time.Millisecond)
 	balances.Store(0)
 	keys.Store(0)
+	notifications.Store(0)
 	ticks := make(chan time.Time)
 	read := make(chan struct{}, 1)
 	done := make(chan error, 1)

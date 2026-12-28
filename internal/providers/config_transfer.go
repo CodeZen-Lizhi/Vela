@@ -194,7 +194,7 @@ func (s *Store) exportProviderConfiguration(ctx context.Context, tx *sql.Tx, p *
 				return err
 			}
 			if found {
-				k.Query = &ProviderKeyQueryDraft{ReuseProvider: q.ReuseProvider, Config: config, NameSource: q.NameSource, MultiplierSource: q.MultiplierSource, NamePath: q.NamePath, GroupPath: q.GroupPath, MultiplierPath: q.MultiplierPath, KeyPath: q.KeyPath}
+				k.Query = &ProviderKeyQueryDraft{ReuseProvider: q.ReuseProvider, Config: config, NameSource: q.NameSource, MultiplierSource: q.MultiplierSource}
 			}
 		}
 	}
@@ -335,7 +335,7 @@ func normalizeConfiguration(value Configuration, modelIDs map[string]bool) (Conf
 				return result, errors.New("Key 身份为空或重复")
 			}
 			keys[k.ID] = true
-			k, err = normalizeConfigurationKey(k, p.Provider.URL, associated)
+			k, err = normalizeConfigurationKey(k, p.Provider.URL, associated, p.Account)
 			if err != nil {
 				return result, err
 			}
@@ -351,7 +351,7 @@ func normalizeConfiguration(value Configuration, modelIDs map[string]bool) (Conf
 }
 
 // normalizeConfigurationKey 校验查询来源、真实倍率和模型权限，不使用页面的留空保留秘密语义。
-func normalizeConfigurationKey(k ConfigurationKey, base string, associated map[string]bool) (ConfigurationKey, error) {
+func normalizeConfigurationKey(k ConfigurationKey, base string, associated map[string]bool, account *ConfigurationAccount) (ConfigurationKey, error) {
 	if k.Query != nil {
 		q := *k.Query
 		if err := validateConfigurationSecrets(q.Config); err != nil {
@@ -376,6 +376,13 @@ func normalizeConfigurationKey(k ConfigurationKey, base string, associated map[s
 		}
 		if q.ReuseProvider {
 			q.Config = QueryConfig{}
+			if q.NameSource != "manual" || q.MultiplierSource == "upstream" {
+				if account == nil || account.Config.Mode != "sub2api" {
+					return k, errors.New("跟随默认连接的上游来源要求该供应商账户连接为 Sub2API")
+				}
+			}
+		} else if q.Config.Mode != "sub2api" {
+			return k, errors.New("Key 独立查询连接仅支持 Sub2API")
 		}
 		k.Query = &q
 	}

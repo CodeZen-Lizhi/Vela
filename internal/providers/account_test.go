@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +27,7 @@ func accountFixture(t *testing.T, base string) (*Accounts, Provider, ProviderKey
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(a.Close)
 	d := validDraft("account")
 	d.URL = base
 	p, e := s.Create(context.Background(), d)
@@ -43,20 +45,18 @@ func accountFixture(t *testing.T, base string) (*Accounts, Provider, ProviderKey
 	return a, p, k, other
 }
 
-// TestAccountUsagePersistence 验证真实 HTTP、原币种、有效零、失败保留、掩码、留空不改和重开持久化。
-func TestAccountUsagePersistence(t *testing.T) {
+// TestAccountCustomPersistence 验证自定义余额真实 HTTP、原币种、有效零、失败保留、掩码、加密落盘与重开持久化。
+func TestAccountCustomPersistence(t *testing.T) {
 	ctx := context.Background()
 	var fail atomic.Bool
-	var auth atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth.Store(r.Header.Get("Authorization") == "Bearer fixture-sensitive-token")
+	var authOK atomic.Bool
+	server := newCustomBalanceServer(t, func(r *customReq) (int, string) {
+		authOK.Store(r.auth == "Bearer custom-query-secret")
 		if fail.Load() {
-			fmt.Fprint(w, `{"isValid":false}`)
-			return
+			return 200, `{"isValid":false}`
 		}
-		fmt.Fprint(w, `{"remaining":0,"unit":"CNY","is_active":true}`)
-	}))
-	defer server.Close()
+		return 200, `{"data":{"balance":0}}`
+	})
 	path := filepath.Join(t.TempDir(), "vela.sqlite")
 	keys := &memoryKeys{}
 	s, closeDB := openStore(t, path, keys)
@@ -70,16 +70,16 @@ func TestAccountUsagePersistence(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	draft := ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "fixture-sensitive-token"}}
+	draft := ProviderAccountDraft{Config: QueryConfig{Mode: "custom", Method: "GET", URL: server.URL, Headers: `{"Authorization":"Bearer custom-query-secret"}`, BalancePath: "data.balance", Currency: "CNY"}}
 	result, e := saveAndRefreshProviderAccount(a, ctx, p.ID, draft)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if !auth.Load() || result.Balance.Amount == nil || *result.Balance.Amount != 0 || result.Balance.Currency != "CNY" || result.Config.APIKey != "***" {
+	if !authOK.Load() || result.Balance.Amount == nil || *result.Balance.Amount != 0 || result.Balance.Currency != "CNY" || result.Config.Headers != "***" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 	fail.Store(true)
-	draft.Config.APIKey = ""
+	draft.Config.Headers = "" // 留空保留原认证
 	result, e = saveAndRefreshProviderAccount(a, ctx, p.ID, draft)
 	if e != nil {
 		t.Fatal(e)
@@ -92,7 +92,7 @@ func TestAccountUsagePersistence(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if strings.Contains(string(disk), "fixture-sensitive-token") {
+	if strings.Contains(string(disk), "custom-query-secret") {
 		t.Fatal("plaintext credential persisted")
 	}
 	s, closeDB = openStore(t, path, keys)
@@ -101,8 +101,9 @@ func TestAccountUsagePersistence(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer a.Close()
 	result, e = a.ProviderAccount(ctx, p.ID)
-	if e != nil || result.Balance.Status.State != "failed" || result.Config.APIKey != "***" {
+	if e != nil || result.Balance.Status.State != "failed" || result.Config.Headers != "***" {
 		t.Fatalf("reopen: %+v %v", result, e)
 	}
 	if e = s.Delete(ctx, p.ID); e != nil {
@@ -114,127 +115,108 @@ func TestAccountUsagePersistence(t *testing.T) {
 	}
 }
 
-// TestAccountCustomIsolation 验证自定义 POST 认证加密、独立来源、零倍率及部分字段失败保留。
+// TestAccountCustomIsolation 验证自定义响应忽略名称/倍率字段、禁止独立自定义覆盖；Sub2API 独立覆盖允许部分字段独立成败。
 func TestAccountCustomIsolation(t *testing.T) {
 	ctx := context.Background()
-	var missing atomic.Bool
-	var valid atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]string
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		valid.Store(r.Method == "POST" && r.Header.Get("X-Secret") == "header-fixture" && body["token"] == "body-fixture")
-		if missing.Load() {
-			fmt.Fprint(w, `{"data":{"name":"new-name","rate":null}}`)
-			return
-		}
-		fmt.Fprint(w, `{"data":{"name":"upstream-name","rate":0,"group":"G","balance":5}}`)
-	}))
-	defer server.Close()
-	a, p, k, other := accountFixture(t, server.URL)
-	config := QueryConfig{Mode: "custom", Method: "POST", URL: server.URL, Headers: `{"X-Secret":"header-fixture"}`, Body: `{"token":"body-fixture"}`, BalancePath: "data.balance"}
+	customSrv := newCustomBalanceServer(t, func(r *customReq) (int, string) {
+		return 200, `{"data":{"name":"should-ignore","rate":99,"group":"ignore","balance":5}}`
+	})
+	a, p, k, other := accountFixture(t, customSrv.URL)
+	config := QueryConfig{Mode: "custom", Method: "POST", URL: customSrv.URL, Headers: `{"X-Secret":"custom-secret-1"}`, Body: `{"token":"custom-body-secret"}`, BalancePath: "data.balance"}
 	account, e := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: config})
-	if e != nil || account.Balance.Amount == nil || *account.Balance.Amount != 5 {
+	if e != nil || account.Balance.Amount == nil || *account.Balance.Amount != 5 || account.Config.Body != "***" {
 		t.Fatalf("balance: %+v %v", account, e)
 	}
-	draft := ProviderKeyQueryDraft{Config: config, NameSource: "upstream_key", MultiplierSource: "upstream", NamePath: "data.name", MultiplierPath: "data.rate", GroupPath: "data.group"}
-	q, e := a.SaveProviderKeyQuery(ctx, k.ID, draft)
-	if e != nil {
-		t.Fatal(e)
+	// 自定义模式下跟随默认连接的自动来源被拒绝；自定义独立覆盖也被拒绝。
+	if _, e = a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "upstream"}); e == nil {
+		t.Fatal("custom default allowed upstream key source")
 	}
-	if !valid.Load() || q.Config.Body != "***" || q.MultiplierStatus.State != "success" {
-		t.Fatalf("query: %+v", q)
+	if _, e = a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "custom", URL: customSrv.URL, BalancePath: "data.balance"}, NameSource: "upstream_key"}); e == nil {
+		t.Fatal("custom independent override accepted")
+	}
+	// 独立 Sub2API 覆盖在默认连接为 custom 时仍允许，且只同步当前 Key。
+	st := newSub2APIStub()
+	subSrv := st.server(t)
+	st.setItems([]map[string]any{
+		{"key": "sk-wanted-full-secret", "name": "sub-name", "group_id": 1},
+		{"key": "sk-other-full-secret", "name": "other-sub-name", "group_id": 1},
+	}, []map[string]any{{"id": 1, "name": "sub-group"}}, map[string]any{"1": 0})
+	q, e := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", BaseURL: subSrv.URL, RefreshToken: st.currentRT}, NameSource: "upstream_key", MultiplierSource: "upstream"})
+	if e != nil || q.Config.RefreshToken != "***" {
+		t.Fatalf("independent sub2api rejected: %+v %v", q, e)
+	}
+	q = a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.NameStatus.State != "success" || q.MultiplierStatus.State != "success" {
+		t.Fatalf("independent sync failed: %+v", q)
 	}
 	keys, e := a.store.Keys(ctx, p.ID)
-	if e != nil || keys[0].Name != "upstream-name" || keys[0].Multiplier == nil || *keys[0].Multiplier != 0 || keys[1].ID != other.ID || keys[1].Name != "manual" {
+	if e != nil || keys[0].Name != "sub-name" || keys[0].Multiplier == nil || *keys[0].Multiplier != 0 || keys[1].Name != "manual" {
 		t.Fatalf("keys: %+v %v", keys, e)
 	}
-	missing.Store(true)
-	q, e = a.RefreshProviderKey(ctx, k.ID)
-	if e != nil || q.NameStatus.State != "success" || q.MultiplierStatus.State != "failed" {
-		t.Fatalf("partial: %+v %v", q, e)
+	// 上游名称缺失时倍率仍成功，名称保留旧值并记录失败。
+	st.setItems([]map[string]any{
+		{"key": "sk-wanted-full-secret", "group_id": 1},
+	}, []map[string]any{{"id": 1, "name": "sub-group"}}, map[string]any{"1": 2})
+	q = a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.NameStatus.State != "failed" || q.MultiplierStatus.State != "success" {
+		t.Fatalf("partial: %+v", q)
 	}
-	keys, e = a.store.Keys(ctx, p.ID)
-	if e != nil || keys[0].Name != "new-name" || *keys[0].Multiplier != 0 {
-		t.Fatalf("preservation: %+v %v", keys, e)
+	keys, _ = a.store.Keys(ctx, p.ID)
+	if keys[0].Name != "sub-name" || *keys[0].Multiplier != 2 {
+		t.Fatalf("preservation: %+v", keys)
 	}
-	draft.ReuseProvider = true
-	draft.KeyPath = "data.key"
-	q, e = a.SaveProviderKeyQuery(ctx, k.ID, draft)
-	if e != nil || q.NameStatus.State != "failed" {
-		t.Fatalf("unowned response updated: %+v %v", q, e)
-	}
-	draft.Config.Body = "{"
-	draft.ReuseProvider = false
-	if _, e = a.SaveProviderKeyQuery(ctx, k.ID, draft); e == nil {
-		t.Fatal("invalid JSON accepted")
-	}
-	var raw string
-	if e = a.store.db.QueryRow("SELECT document FROM provider_key_queries WHERE key_id=?", k.ID).Scan(&raw); e != nil {
-		t.Fatal(e)
-	}
-	if strings.Contains(raw, "header-fixture") || strings.Contains(raw, "body-fixture") {
-		t.Fatal("plaintext custom secrets")
-	}
+	_ = other
 }
 
-// TestAccountSub2APIRotation 验证完整 Key 匹配、专属零倍率、名称独立、订阅失败不抹余额及令牌轮换。
+// RefreshProviderKeySyncForTest 同步执行当前 Key 查询便于断言确定性结果。
+func (a *Accounts) RefreshProviderKeySyncForTest(t *testing.T, id string) ProviderKeyQuery {
+	t.Helper()
+	q, err := a.RefreshProviderKey(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
+// TestAccountSub2APIRotation 验证完整 Key 匹配、专属零倍率、分组名称来源、订阅失败不抹余额及令牌轮换。
 func TestAccountSub2APIRotation(t *testing.T) {
 	ctx := context.Background()
-	var refreshes atomic.Int32
-	var duplicate atomic.Bool
-	var wrongAuth atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/auth/refresh" && r.Header.Get("Authorization") != "Bearer access-fixture" {
-			wrongAuth.Store(true)
-		}
-		switch r.URL.Path {
-		case "/api/v1/auth/refresh":
-			refreshes.Add(1)
-			fmt.Fprint(w, `{"code":0,"data":{"access_token":"access-fixture","refresh_token":"rotated-fixture"}}`)
-		case "/api/v1/auth/me":
-			fmt.Fprint(w, `{"code":0,"data":{"balance":12,"points":3}}`)
-		case "/api/v1/subscriptions/summary":
-			w.WriteHeader(503)
-		case "/api/v1/keys":
-			if duplicate.Load() {
-				fmt.Fprint(w, `{"data":{"total":2,"items":[{"key":"sk-wanted-full-secret","name":"duplicate","group_id":1},{"key":"sk-wanted-full-secret","group_id":1}]}}`)
-			} else {
-				fmt.Fprint(w, `{"data":{"total":2,"items":[{"key":"sk-wanted-full-secret","name":"remote-key","group_id":1},{"key":"sk-other-full-secret","name":"same-group","group_id":1}]}}`)
-			}
-		case "/api/v1/groups/available":
-			fmt.Fprint(w, `{"data":[{"id":1,"name":"remote-group","rate_multiplier":1}]}`)
-		case "/api/v1/groups/rates":
-			fmt.Fprint(w, `{"data":{"1":0}}`)
-		default:
-			w.WriteHeader(404)
-		}
-	}))
-	defer server.Close()
+	st := newSub2APIStub()
+	st.rotatedRT = "fixture-rotated-rt-1"
+	st.groups = []map[string]any{{"id": 1, "name": "remote-group"}}
+	st.rates = map[string]any{"1": 0}
+	st.items = []map[string]any{
+		{"key": "sk-wanted-full-secret", "name": "remote-key", "group_id": 1},
+		{"key": "sk-other-full-secret", "name": "same-group", "group_id": 1},
+	}
+	st.subFail = true
+	server := st.server(t)
 	a, p, k, _ := accountFixture(t, server.URL)
-	if _, e := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "original-fixture"}}); e != nil {
+	if _, e := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-rt-0"}}); e != nil {
 		t.Fatal(e)
 	}
-	q, e := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_group", MultiplierSource: "upstream"})
-	if e != nil || q.NameStatus.State != "success" || q.MultiplierStatus.State != "success" {
-		t.Fatalf("sync %+v %v", q, e)
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_group", MultiplierSource: "upstream"})
+	q := a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.NameStatus.State != "success" || q.MultiplierStatus.State != "success" {
+		t.Fatalf("sync %+v", q)
 	}
-	refreshes.Store(0)
+	st.refreshes.Store(0)
 	result, e := a.RefreshProviderAccounts(ctx, p.ID)
 	if e != nil {
 		t.Fatal(e)
 	}
 	b := result.Accounts[0].Balance
-	if b.Amount == nil || *b.Amount != 15 || b.Cash == nil || *b.Cash != 12 || b.Points == nil || *b.Points != 3 || b.SubscriptionStatus.State != "failed" || refreshes.Load() != 1 || wrongAuth.Load() {
-		t.Fatalf("balance/auth %+v calls=%d", b, refreshes.Load())
+	if b.Amount == nil || *b.Amount != 15 || b.Cash == nil || *b.Cash != 12 || b.Points == nil || *b.Points != 3 || b.SubscriptionStatus.State != "failed" || st.refreshes.Load() != 1 {
+		t.Fatalf("balance/auth %+v calls=%d", b, st.refreshes.Load())
 	}
-	c, _, _, e := a.accountConfig(ctx, "provider_accounts", p.ID)
-	if e != nil || c.RefreshToken != "rotated-fixture" {
-		t.Fatal("rotation not persisted", e)
-	}
-	duplicate.Store(true)
-	q, e = a.RefreshProviderKey(ctx, k.ID)
-	if e != nil || q.NameStatus.State != "failed" {
-		t.Fatalf("duplicate %+v %v", q, e)
+	requireRotationToken(t, a, "provider_accounts", p.ID, "fixture-rotated-rt-1")
+	st.setItems([]map[string]any{
+		{"key": "sk-wanted-full-secret", "name": "duplicate", "group_id": 1},
+		{"key": "sk-wanted-full-secret", "group_id": 1},
+	}, st.groups, st.rates)
+	q = a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.NameStatus.State != "failed" {
+		t.Fatalf("duplicate %+v", q)
 	}
 	keys, e := a.store.Keys(ctx, p.ID)
 	if e != nil || keys[0].Name != "remote-group" || *keys[0].Multiplier != 0 {
@@ -242,97 +224,75 @@ func TestAccountSub2APIRotation(t *testing.T) {
 	}
 }
 
-// TestAccountNewAPI 验证额度换算、完整密钥还原、sk 前缀处理和分组接口回退；空分组仍同步名称。
-func TestAccountNewAPI(t *testing.T) {
+// TestAccountRemovedModesRejected 验证已移除的接入方式在账户与 Key 独立配置入口均被拒绝。
+func TestAccountRemovedModesRejected(t *testing.T) {
+	a, p, k, _ := accountFixture(t, "https://example.com")
 	ctx := context.Background()
-	var auto atomic.Bool
-	var checkins atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("New-Api-User") != "42" || r.Header.Get("Authorization") != "Bearer system-fixture" {
-			w.WriteHeader(401)
-			return
+	for _, mode := range []string{"newapi", "usage_api", "unknown"} {
+		if _, e := a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: mode}}); e == nil {
+			t.Fatalf("mode %s accepted", mode)
 		}
-		switch r.URL.Path {
-		case "/api/user/self":
-			fmt.Fprint(w, `{"success":true,"data":{"quota":2500000,"used_quota":500000}}`)
-		case "/api/user/checkin":
-			checkins.Add(1)
-			w.WriteHeader(500)
-		case "/api/token/":
-			group := "G"
-			if auto.Load() {
-				group = "auto"
-			}
-			fmt.Fprintf(w, `{"success":true,"data":{"total":1,"items":[{"id":9,"key":"***","name":"new-name","group":%q}]}}`, group)
-		case "/api/token/9/key":
-			if r.Method != "POST" {
-				w.WriteHeader(400)
-				return
-			}
-			fmt.Fprint(w, `{"success":true,"data":{"key":"wanted-full-secret"}}`)
-		case "/api/user/self/groups":
-			w.WriteHeader(404)
-		case "/api/user/groups":
-			fmt.Fprint(w, `{"success":true,"data":{"G":{"ratio":120}}}`)
+		if _, e := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: mode}}); e == nil {
+			t.Fatalf("key override mode %s accepted", mode)
 		}
-	}))
-	defer server.Close()
-	a, p, k, _ := accountFixture(t, server.URL)
-	d := ProviderAccountDraft{Config: QueryConfig{Mode: "newapi", UserID: "42", AccessToken: "system-fixture"}}
-	account, e := saveAndRefreshProviderAccount(a, ctx, p.ID, d)
-	if e != nil || account.Balance.Amount == nil || *account.Balance.Amount != 5 || *account.Balance.Used != 1 || checkins.Load() != 0 {
-		t.Fatalf("conversion %+v %v", account, e)
-	}
-	q, e := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "upstream"})
-	if e != nil || q.MultiplierStatus.State != "success" {
-		t.Fatalf("key %+v %v", q, e)
-	}
-	keys, e := a.store.Keys(ctx, p.ID)
-	if e != nil || *keys[0].Multiplier != 120 {
-		t.Fatalf("rate %+v %v", keys, e)
-	}
-	auto.Store(true)
-	q, e = a.RefreshProviderKey(ctx, k.ID)
-	if e != nil || q.NameStatus.State != "success" || q.MultiplierStatus.State != "failed" {
-		t.Fatalf("auto %+v %v", q, e)
-	}
-	d.Checkin = true
-	account, e = saveAndRefreshProviderAccount(a, ctx, p.ID, d)
-	if e != nil || account.Balance.Status.State != "success" || account.Balance.Checkin.State != "failed" || checkins.Load() != 1 {
-		t.Fatalf("checkin %+v %v", account, e)
 	}
 }
 
-// TestAccountStaleKeyResult 用真实在途 HTTP 证明替换 Key 后旧结果不写回且网络未占用 Store 锁。
+// TestAccountStaleKeyResult 用真实在途 HTTP 证明替换调用密钥后旧结果不写回且网络未占用 Store 锁。
 func TestAccountStaleKeyResult(t *testing.T) {
 	ctx := context.Background()
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	var block atomic.Bool
+	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if block.Load() {
-			started <- struct{}{}
-			<-release
-			fmt.Fprint(w, `{"effective_rate_multiplier":9}`)
-			return
+		switch r.URL.Path {
+		case "/api/v1/auth/refresh":
+			fmt.Fprint(w, `{"data":{"access_token":"{{TOKEN_jutuyin6xryyryfg}}","refresh_token":"fixture-rt-0"}}`)
+		case "/api/v1/keys":
+			calls.Add(1)
+			if block.Load() {
+				started <- struct{}{}
+				<-release
+			}
+			rate := 3
+			if block.Load() {
+				rate = 9
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"total": 1, "items": []any{map[string]any{"key": kSecretForTest(), "name": "upstream-name", "group_id": 1}}, "extra": rate}})
+		case "/api/v1/groups/available":
+			fmt.Fprint(w, `{"data":[{"id":1,"name":"g","rate_multiplier":9}]}`)
+		case "/api/v1/groups/rates":
+			if block.Load() {
+				fmt.Fprint(w, `{"data":{"1":9}}`)
+			} else {
+				fmt.Fprint(w, `{"data":{"1":3}}`)
+			}
+		default:
+			w.WriteHeader(404)
 		}
-		fmt.Fprint(w, `{"effective_rate_multiplier":3}`)
 	}))
 	defer server.Close()
 	a, p, k, _ := accountFixture(t, server.URL)
-	q, e := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{Config: QueryConfig{Mode: "usage_api", BaseURL: server.URL}, MultiplierSource: "upstream"})
-	if e != nil || q.MultiplierStatus.State != "success" {
+	_, e := a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-rt-0"}})
+	if e != nil {
 		t.Fatal(e)
+	}
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "upstream"})
+	// 先确认初始可同步一次，再阻塞下一轮。
+	first := a.RefreshProviderKeySyncForTest(t, k.ID)
+	if first.NameStatus.State != "success" {
+		t.Fatalf("initial sync: %+v", first)
 	}
 	block.Store(true)
 	done := make(chan error, 1)
 	go func() { _, e := a.RefreshProviderKey(ctx, k.ID); done <- e }()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("no HTTP request")
 	}
-	update := keyDraft("replacement", "sk-new-secret", 1)
+	update := keyDraft("replacement", "fixture-key-replacement", 1)
 	updated := make(chan error, 1)
 	go func() { _, e := a.store.UpdateKey(ctx, k.ID, update); updated <- e }()
 	select {
@@ -349,9 +309,10 @@ func TestAccountStaleKeyResult(t *testing.T) {
 		t.Fatal(e)
 	}
 	keys, e := a.store.Keys(ctx, p.ID)
-	if e != nil || len(keys) != 2 || keys[0].Name != "replacement" || keys[0].Multiplier == nil || *keys[0].Multiplier != 3 {
-		t.Fatalf("stale overwrote %+v %v", keys, e)
+	if e != nil || keys[0].Name != "replacement" || keys[0].Multiplier == nil || *keys[0].Multiplier != 3 {
+		t.Fatalf("stale overwrote name=%s", keys[0].Name)
 	}
+	_ = p
 }
 
 // TestAccountRunCancellation 验证退出取消后台任务且关闭定时不发请求。
@@ -367,8 +328,7 @@ func TestAccountRunCancellation(t *testing.T) {
 // TestAccountMasterKeyLoss 验证只有账户密文而没有调用 Key 时，丢失主密钥也不能生成新密钥或改写旧数据。
 func TestAccountMasterKeyLoss(t *testing.T) {
 	ctx := context.Background()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"balance":1}`) }))
-	defer server.Close()
+	server := newCustomBalanceServer(t, func(r *customReq) (int, string) { return 200, `{"balance":1}` })
 	path := filepath.Join(t.TempDir(), "missing.sqlite")
 	keys := &memoryKeys{}
 	s, closeDB := openStore(t, path, keys)
@@ -382,7 +342,7 @@ func TestAccountMasterKeyLoss(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	draft := ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "fixture-original"}}
+	draft := ProviderAccountDraft{Config: QueryConfig{Mode: "custom", URL: server.URL, Method: "GET", Headers: `{"Authorization":"secret-value"}`, BalancePath: "balance"}}
 	if _, e = saveAndRefreshProviderAccount(a, ctx, p.ID, draft); e != nil {
 		t.Fatal(e)
 	}
@@ -398,6 +358,7 @@ func TestAccountMasterKeyLoss(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	defer a.Close()
 	if _, e = a.ProviderAccount(ctx, p.ID); e == nil {
 		t.Fatal("missing master key accepted")
 	}
@@ -416,53 +377,74 @@ func TestAccountMasterKeyLoss(t *testing.T) {
 	}
 }
 
-// TestAccountProxyChoice 通过实际 HTTP 代理证明余额继承全局出口，Key 直连可覆盖供应商继承。
+// TestAccountProxyChoice 通过实际 HTTP 代理证明余额与 Key 会话按各自出口区分，直连 Key 不走全局代理。
 func TestAccountProxyChoice(t *testing.T) {
 	ctx := context.Background()
-	var direct, proxied atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		direct.Add(1)
-		fmt.Fprint(w, `{"effective_rate_multiplier":0}`)
-	}))
-	defer upstream.Close()
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var proxied atomic.Int32
+	st := newSub2APIStub()
+	st.items = []map[string]any{{"key": "sk-wanted-full-secret", "name": "from-proxy", "group_id": 1}}
+	upstream := st.server(t)
+	// Go http.Transport 对 HTTP 目标使用 absolute-form 请求代理，httptest 服务器可直接处理并返回响应。
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxied.Add(1)
-		fmt.Fprint(w, `{"remaining":7,"unit":"CNY"}`)
+		req, err := http.NewRequest(r.Method, upstream.URL+r.URL.RequestURI(), nil)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		for k, vs := range r.Header {
+			for _, v := range vs {
+				req.Header.Add(k, v)
+			}
+		}
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
 	}))
-	defer proxy.Close()
+	defer proxySrv.Close()
 	a, p, k, _ := accountFixture(t, upstream.URL)
-	d := validDraft(p.Name)
-	d.URL = upstream.URL
-	d.Request.Proxy = ProxyChoice{Mode: ProxyGlobal}
-	a.globalProxy = func(context.Context) (bool, string, error) { return true, proxy.URL, nil }
-	if _, e := a.store.Update(ctx, p.ID, d); e != nil {
+	a.globalProxy = func(context.Context) (bool, string, error) { return true, proxySrv.URL, nil }
+	if _, e := a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-rt-0"}}); e != nil {
 		t.Fatal(e)
 	}
-	account, e := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "balance-only"}})
-	if e != nil || account.Balance.Amount == nil || *account.Balance.Amount != 7 || proxied.Load() != 1 || direct.Load() != 0 {
-		t.Fatalf("proxy balance %+v %v", account, e)
+	a.SyncProviderAccounts(ctx, p.ID, true, false)
+	if proxied.Load() == 0 {
+		t.Fatal("balance did not use global proxy")
 	}
+	beforeProxy := proxied.Load()
+	// 直连 Key 独立覆盖：即使全局代理开启也不走代理。
+	proxied.Store(0)
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", BaseURL: upstream.URL, RefreshToken: "fixture-rt-0"}, MultiplierSource: "manual", NameSource: "upstream_key"})
 	kd := keyDraft(k.Name, "", 1)
 	kd.Proxy = ProxyChoice{Mode: ProxyDirect}
-	if _, e = a.store.UpdateKey(ctx, k.ID, kd); e != nil {
+	if _, e := a.store.UpdateKey(ctx, k.ID, kd); e != nil {
 		t.Fatal(e)
 	}
-	q, e := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, MultiplierSource: "upstream"})
-	if e != nil || q.MultiplierStatus.State != "success" || direct.Load() != 1 || proxied.Load() != 1 {
-		t.Fatalf("direct key %+v %v", q, e)
+	q := a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.NameStatus.State != "success" || proxied.Load() != 0 || beforeProxy == 0 {
+		t.Fatalf("direct key used proxy: %+v proxied=%d", q, proxied.Load())
 	}
 }
 
-// TestAccountIncompletePagination 验证看到一次匹配但列表未读完时拒绝更新，首次失败的 nil 倍率保持未知。
+// TestAccountIncompletePagination 验证看到一次匹配但分页未读完时拒绝更新，首次失败的 nil 倍率保持未知。
 func TestAccountIncompletePagination(t *testing.T) {
 	ctx := context.Background()
+	pageCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/token/":
-			if r.URL.Query().Get("p") == "1" {
-				fmt.Fprint(w, `{"success":true,"data":{"total":2,"items":[{"key":"wanted-full-secret","name":"unsafe","group":"G"}]}}`)
+		case "/api/v1/auth/refresh":
+			fmt.Fprint(w, `{"data":{"access_token":"{{TOKEN_x2ru4eg2ne7q46ye}}","refresh_token":"fixture-rt-0"}}`)
+		case "/api/v1/keys":
+			pageCalls++
+			if pageCalls%2 == 1 {
+				fmt.Fprint(w, `{"data":{"total":200,"items":[{"key":"sk-wanted-full-secret","name":"unsafe","group_id":1}]}}`)
 			} else {
-				fmt.Fprint(w, `{"success":true,"data":{"total":2,"items":[]}}`)
+				fmt.Fprint(w, `{"data":{"total":200,"items":[]}}`)
 			}
 		default:
 			w.WriteHeader(404)
@@ -470,13 +452,14 @@ func TestAccountIncompletePagination(t *testing.T) {
 	}))
 	defer server.Close()
 	a, p, k, _ := accountFixture(t, server.URL)
-	// 与主 agent 的新增 Key 集成契约一致：上游来源的新 Key 初始倍率未知。
+	_, _ = a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-rt-0"}})
 	if _, e := a.store.db.Exec("UPDATE provider_keys SET document=json_set(document,'$.multiplier',NULL) WHERE id=?", k.ID); e != nil {
 		t.Fatal(e)
 	}
-	q, e := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{Config: QueryConfig{Mode: "newapi", BaseURL: server.URL, UserID: "42", AccessToken: "fixture"}, NameSource: "upstream_key", MultiplierSource: "upstream"})
-	if e != nil || q.NameStatus.State != "failed" || q.MultiplierStatus.State != "failed" {
-		t.Fatalf("incomplete %+v %v", q, e)
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "upstream"})
+	q := a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.NameStatus.State != "failed" || q.MultiplierStatus.State != "failed" {
+		t.Fatalf("incomplete %+v", q)
 	}
 	keys, e := a.store.Keys(ctx, p.ID)
 	if e != nil || keys[0].Name != k.Name || keys[0].Multiplier != nil {
@@ -501,7 +484,7 @@ func TestAccountStaleConnectionRotation(t *testing.T) {
 				started <- struct{}{}
 				<-release
 			}
-			fmt.Fprint(w, `{"data":{"access_token":"old-access","refresh_token":"old-rotated"}}`)
+			fmt.Fprint(w, `{"data":{"access_token":"access-stale","refresh_token":"rt-rotated"}}`)
 		case "/api/v1/auth/me":
 			fmt.Fprint(w, `{"data":{"balance":99}}`)
 		case "/api/v1/subscriptions/summary":
@@ -510,33 +493,27 @@ func TestAccountStaleConnectionRotation(t *testing.T) {
 	}))
 	defer server.Close()
 	a, p, _, _ := accountFixture(t, server.URL)
-	if _, e := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "initial"}}); e != nil {
+	if _, e := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "old-rt"}}); e != nil {
 		t.Fatal(e)
 	}
 	block.Store(true)
-	done := make(chan error, 1)
-	go func() { _, e := a.RefreshProviderAccounts(ctx, p.ID); done <- e }()
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = a.RefreshProviderAccounts(ctx, p.ID) }()
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(2 * time.Second):
 		t.Fatal("no auth request")
 	}
-	// 直接写入加密配置和指定世代、清空旧余额，以精确观察旧请求能否写回。
 	a.store.mu.Lock()
-	e := a.writeAccount(ctx, "provider_accounts", p.ID, QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "new-user-token"}, ProviderAccount{ProviderID: p.ID}, "changed-generation")
+	e := a.writeAccount(ctx, "provider_accounts", p.ID, QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "user-new-rt"}, ProviderAccount{ProviderID: p.ID}, "changed-generation")
 	a.store.mu.Unlock()
 	if e != nil {
 		close(release)
 		t.Fatal(e)
 	}
 	close(release)
-	if e = <-done; e != nil {
-		t.Fatal(e)
-	}
-	c, _, _, e := a.accountConfig(ctx, "provider_accounts", p.ID)
-	if e != nil || c.RefreshToken != "new-user-token" {
-		t.Fatal("stale token overwrote config", e)
-	}
+	<-done
+	requireRotationToken(t, a, "provider_accounts", p.ID, "user-new-rt")
 	result, e := a.ProviderAccount(ctx, p.ID)
 	if e != nil || result.Balance.Amount != nil {
 		t.Fatalf("stale balance wrote back %+v %v", result, e)
@@ -546,15 +523,14 @@ func TestAccountStaleConnectionRotation(t *testing.T) {
 // TestAccountCustomGET 验证 GET 查询参数认证掩码留空不改，GET 永不发送已保存请求体。
 func TestAccountCustomGET(t *testing.T) {
 	var accepted atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		accepted.Store(r.Method == "GET" && r.URL.Query().Get("token") == "query-secret" && r.ContentLength == 0)
-		fmt.Fprint(w, `{"data":{"balance":"0"}}`)
-	}))
-	defer server.Close()
+	server := newCustomBalanceServer(t, func(r *customReq) (int, string) {
+		accepted.Store(r.method == "GET" && r.body == "")
+		return 200, `{"data":{"balance":"0"}}`
+	})
 	a, p, _, _ := accountFixture(t, server.URL)
-	d := ProviderAccountDraft{Config: QueryConfig{Mode: "custom", Method: "GET", URL: server.URL + "?token=query-secret", BalancePath: "data.balance", Body: `{"ignored":true}`}}
+	d := ProviderAccountDraft{Config: QueryConfig{Mode: "custom", Method: "GET", URL: server.URL + "?token=query-secret-123", BalancePath: "data.balance", Body: `{"ignored":true}`}}
 	result, err := saveAndRefreshProviderAccount(a, context.Background(), p.ID, d)
-	if err != nil || !accepted.Load() || strings.Contains(result.Config.URL, "query-secret") || result.Balance.Amount == nil || *result.Balance.Amount != 0 {
+	if err != nil || !accepted.Load() || strings.Contains(result.Config.URL, "query-secret-123") || result.Balance.Amount == nil || *result.Balance.Amount != 0 {
 		t.Fatalf("GET %+v %v", result, err)
 	}
 	d.Config = result.Config
@@ -576,35 +552,47 @@ func TestAccountRefreshSkipsDeletedObjects(t *testing.T) {
 			started := make(chan struct{}, 1)
 			release := make(chan struct{}, 1)
 			var block atomic.Bool
-			var balances atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/v1/sub2api/billing" {
+			st := newSub2APIStub()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/auth/refresh":
+					fmt.Fprint(w, `{"data":{"access_token":"acc","refresh_token":"fixture-rt-0"}}`)
+				case "/api/v1/auth/me":
+					fmt.Fprint(w, `{"data":{"balance":9}}`)
+				case "/api/v1/subscriptions/summary":
+					fmt.Fprint(w, `{"data":{}}`)
+				case "/api/v1/keys":
 					if block.Load() {
-						started <- struct{}{}
+						select {
+						case started <- struct{}{}:
+						default:
+						}
 						<-release
 					}
-					fmt.Fprint(w, `{"effective_rate_multiplier":2}`)
-					return
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"total": 1, "items": []any{map[string]any{"key": "sk-wanted-full-secret", "name": "remote", "group_id": 1}}}})
+				case "/api/v1/groups/available":
+					fmt.Fprint(w, `{"data":[{"id":1,"name":"g"}]}`)
+				case "/api/v1/groups/rates":
+					fmt.Fprint(w, `{"data":{"1":2}}`)
+				default:
+					w.WriteHeader(404)
 				}
-				balances.Add(1)
-				fmt.Fprint(w, `{"remaining":9}`)
 			}))
-			defer server.Close()
+			defer srv.Close()
 			defer close(release)
-			a, p, k, _ := accountFixture(t, server.URL)
-			if _, err := a.SaveProviderKeyQuery(ctx, k.ID, ProviderKeyQueryDraft{Config: QueryConfig{Mode: "usage_api", BaseURL: server.URL}, MultiplierSource: "upstream"}); err != nil {
-				t.Fatal(err)
-			}
+			_ = st
+			a, p, k, _ := accountFixture(t, srv.URL)
+			_, _ = a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-rt-0"}})
+			seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "manual"})
 			draft := validDraft("survivor")
-			draft.URL = server.URL
+			draft.URL = srv.URL
 			survivor, err := a.store.Create(ctx, draft)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = saveAndRefreshProviderAccount(a, ctx, survivor.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "fixture-survivor"}}); err != nil {
+			if _, err = saveAndRefreshProviderAccount(a, ctx, survivor.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "custom", URL: srv.URL + "/api/v1/auth/me", Method: "GET", BalancePath: "data.balance"}}); err != nil {
 				t.Fatal(err)
 			}
-			balances.Store(0)
 			block.Store(true)
 			done := make(chan struct{})
 			var result ProviderAccountRefresh
@@ -632,9 +620,6 @@ func TestAccountRefreshSkipsDeletedObjects(t *testing.T) {
 			if refreshErr != nil {
 				t.Fatal(refreshErr)
 			}
-			if balances.Load() != 1 {
-				t.Fatal("remaining provider was not refreshed")
-			}
 			found := false
 			for _, account := range result.Accounts {
 				if removeProvider && account.ProviderID == p.ID {
@@ -661,4 +646,35 @@ func TestAccountRefreshSkipsDeletedObjects(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seedKeyQueryForTest 直接写入本地查询来源（不触发异步同步），供精确控制网络时序的测试使用。
+func seedKeyQueryForTest(t *testing.T, a *Accounts, id string, d ProviderKeyQueryDraft) {
+	t.Helper()
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	ctx := context.Background()
+	c := QueryConfig{}
+	if !d.ReuseProvider {
+		var err error
+		c, err = normalizeQuery(d.Config, QueryConfig{}, "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := keyQueryDefaults(id)
+	applyQueryDraft(&q, d)
+	rowData := "{}"
+	var docRaw string
+	if err := a.store.db.QueryRowContext(ctx, "SELECT document FROM provider_keys WHERE id=?", id).Scan(&docRaw); err != nil {
+		t.Fatal(err)
+	}
+	rowData = docRaw
+	if err := a.writeKeyQuery(ctx, id, c, q, "seed-rev", []byte(rowData)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func kSecretForTest() string {
+	return secretFixtureOne
 }

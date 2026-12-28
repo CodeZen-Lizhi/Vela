@@ -117,7 +117,7 @@ func (h *accountHTTP) request(ctx context.Context, method, path, body string) (a
 	return result, nil
 }
 
-// authenticate 交换 Sub2API 令牌或安装固定认证；调用者须在后续查询前保存轮换结果。
+// authenticate 交换 Sub2API 令牌或安装自定义请求头；调用方须在后续查询前保存轮换结果。
 func (h *accountHTTP) authenticate(ctx context.Context) error {
 	c := h.config
 	switch c.Mode {
@@ -134,17 +134,14 @@ func (h *accountHTTP) authenticate(ctx context.Context) error {
 		}
 		h.rotated = textValue(d["refresh_token"])
 		h.headers["Authorization"] = "Bearer " + token
-	case "newapi":
-		h.headers["Authorization"] = "Bearer " + c.AccessToken
-		h.headers["New-Api-User"] = c.UserID
-	case "usage_api":
-		h.headers["Authorization"] = "Bearer " + c.APIKey
 	case "custom":
 		if c.Headers != "" {
 			if json.Unmarshal([]byte(c.Headers), &h.headers) != nil {
 				return errors.New("请求头 JSON 无效")
 			}
 		}
+	default:
+		return errors.New("不支持该查询接入方式")
 	}
 	return nil
 }
@@ -219,45 +216,35 @@ func failedStatus(old QueryStatus, e error) QueryStatus {
 	return old
 }
 
-// balance 查询余额；后台刷新可附带既有订阅和签到，草稿验证只查余额。
-func (h *accountHTTP) balance(ctx context.Context, old AccountBalance, checkin, subscriptions bool) (AccountBalance, error) {
+// balance 查询账户余额；后台刷新可附带订阅查询，测试余额不附带订阅。
+func (h *accountHTTP) balance(ctx context.Context, old AccountBalance, subscriptions bool) (AccountBalance, error) {
 	c := h.config
 	r := old
-	if c.Mode == "newapi" && checkin {
-		_, e := h.request(ctx, "POST", "/api/user/checkin", "")
-		if e != nil {
-			r.Checkin = failedStatus(r.Checkin, e)
-		} else {
-			r.Checkin = successStatus()
-		}
-	}
 	var v any
 	var e error
 	switch c.Mode {
 	case "sub2api":
 		v, e = h.request(ctx, "GET", "/api/v1/auth/me?timezone=Asia/Shanghai", "")
-	case "newapi":
-		v, e = h.request(ctx, "GET", "/api/user/self", "")
-	case "usage_api":
-		v, e = h.request(ctx, "GET", "/v1/usage", "")
 	case "custom":
 		body := ""
 		if c.Method == "POST" {
 			body = c.Body
 		}
 		v, e = h.request(ctx, c.Method, "", body)
+	default:
+		e = errors.New("不支持该余额查询方式")
 	}
 	if e != nil {
 		return r, e
 	}
-	d := unwrap(v)
 	var n *float64
-	currency := "USD"
-	if c.Mode == "custom" {
-		currency = c.Currency
+	currency := c.Currency
+	if currency == "" {
+		currency = "USD"
 	}
 	switch c.Mode {
 	case "sub2api":
+		d := unwrap(v)
 		cash := amount(field(d, "balance"))
 		points := amount(field(d, "points"))
 		if cash != nil || points != nil {
@@ -274,47 +261,14 @@ func (h *accountHTTP) balance(ctx context.Context, old AccountBalance, checkin, 
 				r.Points = points
 			}
 		}
-	case "newapi":
-		if quota := amount(field(d, "quota")); quota != nil {
-			x := *quota / c.QuotaDivisor
-			if finite(x) {
-				n = &x
-			}
-		}
-		if used := amount(field(d, "used_quota")); used != nil {
-			x := *used / c.QuotaDivisor
-			if finite(x) {
-				r.Used = &x
-			}
-		}
-	case "usage_api":
-		for _, path := range []string{"remaining", "quota.remaining", "balance"} {
-			if x := amount(field(d, path)); x != nil {
-				n = x
-				break
-			}
-		}
-		for _, path := range []string{"unit", "quota.unit"} {
-			if s := textValue(field(d, path)); s != "" {
-				currency = s
-				break
-			}
-		}
+		r.Used = nil
+		currency = "USD"
 	case "custom":
 		n = amount(field(v, c.BalancePath))
+		r.Cash, r.Points, r.Used = nil, nil, nil
 	}
 	if n == nil {
 		return r, errors.New("余额字段缺失或不是有限数值")
-	}
-	if currency == "" {
-		currency = "USD"
-	}
-	// 不同适配器的币种和细项各有契约，切换成功不能沿用上一方式的展示字段。
-	if c.Mode != "sub2api" {
-		r.Cash, r.Points = nil, nil
-	}
-	if c.Mode != "newapi" {
-		r.Used = nil
 	}
 	r.Amount = n
 	r.Currency = currency
@@ -359,61 +313,34 @@ func subscriptionFields(v any) any {
 	}
 }
 
-// keyInformation 是已可靠归属当前 Key 的上游字段；缺失名称或倍率分别失败。
+// keyInformation 是已可靠归属当前 Key 的上游字段；名称、分组、倍率错误独立记录。
 type keyInformation struct {
 	// name、group、rate 分别对应上游 Key 名、分组名与有效倍率。
 	name  string
 	group string
 	rate  *float64
-	// rateError 为分组接口等失败原因，不妨碍有效名称同步。
-	rateError error
+	// groupError、rateError 分别记录分组名称和分组倍率接口失败，不妨碍有效字段同步。
+	groupError error
+	rateError  error
 }
 
-// keyInfo 按方式读取当前 Key 信息；usage API 始终使用当前调用密钥而非余额认证。
-func (h *accountHTTP) keyInfo(ctx context.Context, secret string, q ProviderKeyQuery) (keyInformation, error) {
-	if secret == "" {
-		return keyInformation{}, errors.New("当前 Key 尚未设置调用密钥")
-	}
-	if h.config.Mode == "usage_api" {
-		h.headers["Authorization"] = "Bearer " + secret
-		v, e := h.request(ctx, "GET", "/v1/sub2api/billing", "")
-		return keyInformation{rate: amount(field(unwrap(v), "effective_rate_multiplier"))}, e
-	}
-	if h.config.Mode == "custom" {
-		body := ""
-		if h.config.Method == "POST" {
-			body = h.config.Body
-		}
-		v, e := h.request(ctx, h.config.Method, "", body)
-		if e != nil {
-			return keyInformation{}, e
-		}
-		if q.ReuseProvider {
-			full, ok := field(v, q.KeyPath).(string)
-			if !ok || full != secret {
-				return keyInformation{}, errors.New("无法可靠匹配完整 Key，请单独配置信息查询")
-			}
-		}
-		return keyInformation{name: textValue(field(v, q.NamePath)), group: textValue(field(v, q.GroupPath)), rate: amount(field(v, q.MultiplierPath))}, nil
-	}
-	return h.listedKey(ctx, secret)
+// keyCatalog 在单次请求会话中一次性拉取完整 Key 目录、可用分组和分组倍率表，并建立内存索引。
+type keyCatalog struct {
+	bySecret   map[string][]keyInformation
+	groupError error
+	rateError  error
 }
 
-// listedKey 完整读取最多 100 页并唯一匹配；不完整、重复或未能还原掩码时拒绝猜测归属。
-func (h *accountHTTP) listedKey(ctx context.Context, secret string) (keyInformation, error) {
-	sub := h.config.Mode == "sub2api"
-	var matched map[string]any
-	count := 0
+// fetchCatalog 只执行一次目录分页和至多一次分组/倍率查询；任何分页不完整或掩码缺失均整体报错，不猜测归属。
+func (h *accountHTTP) fetchCatalog(ctx context.Context, needGroupName, needRate bool) (*keyCatalog, error) {
+	records := make([]map[string]any, 0)
+	total, pages := -1, -1
 	complete := false
-	seen := 0
 	for page := 1; page <= 100; page++ {
-		path := fmt.Sprintf("/api/token/?p=%d&size=100", page)
-		if sub {
-			path = fmt.Sprintf("/api/v1/keys?page=%d&page_size=100", page)
-		}
+		path := fmt.Sprintf("/api/v1/keys?page=%d&page_size=100", page)
 		v, e := h.request(ctx, "GET", path, "")
 		if e != nil {
-			return keyInformation{}, e
+			return nil, e
 		}
 		d := unwrap(v)
 		items, ok := d.([]any)
@@ -421,112 +348,110 @@ func (h *accountHTTP) listedKey(ctx context.Context, secret string) (keyInformat
 			items, ok = object(d)["items"].([]any)
 		}
 		if !ok {
-			return keyInformation{}, errors.New("上游 Key 列表格式无效")
+			return nil, errors.New("上游 Key 列表格式无效")
 		}
 		for _, item := range items {
 			record := object(item)
 			full, _ := record["key"].(string)
-			if full == "" {
-				return keyInformation{}, errors.New("上游未返回完整 Key，无法证明唯一匹配")
+			if full == "" || strings.Contains(full, "*") {
+				return nil, errors.New("上游未返回完整 Key，无法可靠匹配")
 			}
-			if strings.Contains(full, "*") {
-				if sub {
-					return keyInformation{}, errors.New("上游仅提供掩码，无法可靠匹配")
+			records = append(records, record)
+		}
+		// 跨页保留总数和总页数；任一元数据变化或两个结束条件冲突都不能证明唯一归属。
+		meta := object(d)
+		for field, expected := range map[string]*int{"total": &total, "pages": &pages} {
+			if raw, present := meta[field]; present {
+				n, valid := number(raw)
+				if !valid || n < 0 || float64(int(n)) != n || (*expected >= 0 && *expected != int(n)) {
+					return nil, errors.New("上游 Key 分页总数无效或发生变化")
 				}
-				id, ok := number(record["id"])
-				if !ok || id <= 0 || id != float64(int64(id)) {
-					return keyInformation{}, errors.New("上游 Key ID 无效")
-				}
-				v, e := h.request(ctx, "POST", fmt.Sprintf("/api/token/%d/key", int64(id)), "")
-				if e != nil {
-					return keyInformation{}, e
-				}
-				full, _ = field(unwrap(v), "key").(string)
-				if full == "" || strings.Contains(full, "*") {
-					return keyInformation{}, errors.New("上游未返回完整 Key")
-				}
-			}
-			candidate, wanted := full, secret
-			if !sub {
-				candidate = strings.TrimPrefix(candidate, "sk-")
-				wanted = strings.TrimPrefix(wanted, "sk-")
-			}
-			if candidate != "" && candidate == wanted {
-				count++
-				matched = record
+				*expected = int(n)
 			}
 		}
-		seen += len(items)
-		total, hasTotal := number(object(d)["total"])
-		if hasTotal && (total < 0 || total != float64(int(total))) {
-			return keyInformation{}, errors.New("上游分页总数无效")
+		seen := len(records)
+		if (total >= 0 && seen > total) || (pages == 0 && seen > 0) ||
+			(total >= 0 && pages >= 0 && (seen == total) != (page >= pages)) {
+			return nil, errors.New("上游 Key 分页数量不一致")
 		}
-		if (hasTotal && float64(seen) >= total) || (!hasTotal && !sub && len(items) < 100) {
+		if seen == total || (pages >= 0 && page >= pages) || (total < 0 && pages < 0 && len(items) < 100) {
 			complete = true
 			break
 		}
 		if len(items) == 0 {
-			return keyInformation{}, errors.New("上游 Key 分页不完整")
+			return nil, errors.New("上游 Key 分页不完整")
 		}
 	}
 	if !complete {
-		return keyInformation{}, errors.New("上游 Key 分页不完整或超过 100 页")
+		return nil, errors.New("上游 Key 分页不完整或超过 100 页")
 	}
-	if count != 1 {
-		return keyInformation{}, errors.New("完整 Key 无匹配或重复匹配，未更新本地值")
-	}
-	r := keyInformation{name: textValue(matched["name"])}
-	if !sub {
-		r.group = textValue(matched["group"])
-		if r.group == "" || r.group == "auto" {
-			r.rateError = errors.New("空分组或 auto 不支持固定倍率")
-			return r, nil
-		}
-		v, e := h.request(ctx, "GET", "/api/user/self/groups", "")
+
+	cat := &keyCatalog{bySecret: make(map[string][]keyInformation, len(records))}
+	// 分组名称和倍率各至多请求一次，按需要拉取。
+	groupsByID := map[string]map[string]any{}
+	var availableErr error
+	if needGroupName || needRate {
+		v, e := h.request(ctx, "GET", "/api/v1/groups/available", "")
 		if e != nil {
-			v, e = h.request(ctx, "GET", "/api/user/groups", "")
-		}
-		if e != nil {
-			r.rateError = e
-			return r, nil
-		}
-		r.rate = amount(field(object(unwrap(v))[r.group], "ratio"))
-		return r, nil
-	}
-	groupID, ok := number(matched["group_id"])
-	if !ok || groupID <= 0 {
-		r.rateError = errors.New("上游未返回有效分组")
-		return r, nil
-	}
-	group := object(matched["group"])
-	v, e := h.request(ctx, "GET", "/api/v1/groups/available", "")
-	if e != nil {
-		r.rateError = e
-	} else if groups, ok := unwrap(v).([]any); ok {
-		for _, item := range groups {
-			if id, ok := number(object(item)["id"]); ok && id == groupID {
-				if group == nil {
-					group = object(item)
-				}
-				if r.group == "" {
-					r.group = textValue(object(item)["name"])
+			availableErr = e
+		} else if groups, ok := unwrap(v).([]any); ok {
+			for _, item := range groups {
+				m := object(item)
+				if id, ok := number(m["id"]); ok {
+					groupsByID[strconv.FormatFloat(id, 'f', -1, 64)] = m
 				}
 			}
 		}
 	}
-	if name := textValue(group["name"]); name != "" {
-		r.group = name
+	var rates map[string]any
+	var ratesErr error
+	if needRate {
+		v, e := h.request(ctx, "GET", "/api/v1/groups/rates", "")
+		if e != nil {
+			ratesErr = e
+		} else {
+			rates = object(unwrap(v))
+		}
 	}
-	v, e = h.request(ctx, "GET", "/api/v1/groups/rates", "")
-	if e != nil {
-		r.rateError = e
-		return r, nil
+
+	for _, record := range records {
+		full, _ := record["key"].(string)
+		info := keyInformation{name: textValue(record["name"])}
+		groupID, hasGroup := number(record["group_id"])
+		groupKey := ""
+		group := object(record["group"])
+		if hasGroup && groupID > 0 {
+			groupKey = strconv.FormatFloat(groupID, 'f', -1, 64)
+			if group == nil {
+				group = groupsByID[groupKey]
+			}
+			if group != nil {
+				info.group = textValue(group["name"])
+			}
+			if info.group == "" && groupsByID[groupKey] != nil {
+				info.group = textValue(groupsByID[groupKey]["name"])
+			}
+		}
+		if needGroupName && availableErr != nil {
+			info.groupError = availableErr
+		} else if needGroupName && info.group == "" {
+			info.groupError = errors.New("上游未返回有效分组名称")
+		}
+		if needRate {
+			if !hasGroup || groupID <= 0 {
+				info.rateError = errors.New("上游未返回有效分组")
+			} else if ratesErr != nil {
+				info.rateError = ratesErr
+			} else if rates != nil && rates[groupKey] != nil {
+				info.rate = amount(rates[groupKey])
+			} else if group != nil {
+				info.rate = amount(group["rate_multiplier"])
+			}
+			if info.rateError == nil && (info.rate == nil || *info.rate < 0) {
+				info.rateError = errors.New("上游倍率字段缺失或不是有限非负数值")
+			}
+		}
+		cat.bySecret[full] = append(cat.bySecret[full], info)
 	}
-	rates := object(unwrap(v))
-	if rate, ok := rates[strconv.FormatFloat(groupID, 'f', -1, 64)]; ok {
-		r.rate = amount(rate)
-	} else {
-		r.rate = amount(group["rate_multiplier"])
-	}
-	return r, nil
+	return cat, nil
 }

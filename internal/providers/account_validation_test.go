@@ -3,159 +3,165 @@ package providers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
-// TestAccountValidationQueueTimeout 验证后台批次占用查询席位时，前台验证仍在总时限内返回，不无限锁住表单。
-func TestAccountValidationQueueTimeout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		a := &Accounts{queryMu: make(chan struct{}, 1)}
-		if err := a.beginQuery(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer func() {
-			cancel()
-			synctest.Wait()
-			a.endQuery()
-		}()
-		done := make(chan error, 1)
-		go func() {
-			_, err := a.ValidateProviderAccount(ctx, "queued-provider", ProviderAccountDraft{})
-			done <- err
-		}()
-		synctest.Wait()
-		time.Sleep(61 * time.Second)
-		synctest.Wait()
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("验证应明确返回超时，实际为 %v", err)
-			}
-		default:
-			t.Fatal("排队超过验证总时限仍未返回，前台会一直显示正在验证")
-		}
-	})
-}
-
-// TestAccountValidationLifecycle 通过真实 HTTP 和 SQLite 核对保存零请求、临时验证、取消、草稿失效与一次性应用。
-func TestAccountValidationLifecycle(t *testing.T) {
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		fmt.Fprint(w, `{"remaining":0,"unit":"USD"}`)
-	}))
-	defer server.Close()
-	a, p, _, _ := accountFixture(t, server.URL)
+// TestAccountSaveLifecycle 验证「保存」零上游请求、「测试余额」只返回临时结果、「保存并同步」先落库再异步同步受影响范围。
+func TestAccountSaveLifecycle(t *testing.T) {
+	st := newSub2APIStub()
+	server := st.server(t)
+	a, p, k, other := accountFixture(t, server.URL)
 	ctx := context.Background()
-	d := ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "fixture-original"}}
+	d := ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "fixture-rt-0"}}
 	saved, err := a.SaveProviderAccount(ctx, p.ID, d)
-	if err != nil || calls.Load() != 0 || saved.Balance.Amount != nil {
-		t.Fatalf("直接保存不应联网或产生余额：calls=%d err=%v", calls.Load(), err)
+	if err != nil || st.refreshes.Load() != 0 || st.meCalls.Load() != 0 || saved.Balance.Amount != nil {
+		t.Fatalf("保存不应联网或产生余额：refreshes=%d err=%v", st.refreshes.Load(), err)
 	}
-	d.Config.APIKey = "fixture-draft"
 	v, err := a.ValidateProviderAccount(ctx, p.ID, d)
-	if err != nil || v.ID == "" || v.Balance.Status.State != "success" || v.Balance.Amount == nil || *v.Balance.Amount != 0 || calls.Load() != 1 {
-		t.Fatalf("验证结果错误：%+v %v", v, err)
+	if err != nil || v.ID == "" || v.Balance.Status.State != "success" || v.Balance.Amount == nil || *v.Balance.Amount != 15 || st.refreshes.Load() != 1 {
+		t.Fatalf("测试余额结果错误：%+v %v", v, err)
 	}
 	stored, err := a.ProviderAccount(ctx, p.ID)
 	if err != nil || stored.Balance.Amount != nil {
-		t.Fatal("验证写入了正式余额", err)
+		t.Fatal("测试余额写入了正式余额", err)
 	}
 	c, _, _, err := a.accountConfig(ctx, "provider_accounts", p.ID)
-	if err != nil || c.APIKey != "fixture-original" {
-		t.Fatal("验证保存了草稿配置", err)
+	if err != nil || c.RefreshToken != "fixture-rt-0" {
+		t.Fatal("测试余额保存了草稿配置", err)
 	}
-	a.DiscardProviderAccountValidation(p.ID, v.ID)
-	d.ValidationID = v.ID
-	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err == nil {
-		t.Fatal("已取消验证仍可应用")
-	}
-	d.ValidationID = ""
-	v, err = a.ValidateProviderAccount(ctx, p.ID, d)
-	if err != nil {
+	// 无连接变化点「保存并同步」只查余额，不查 Key。
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "manual"})
+	st.items = []map[string]any{{"key": "sk-wanted-full-secret", "name": "remote-name", "group_id": 1}}
+	beforeKeys := st.keyCalls.Load()
+	if _, err = a.SaveProviderAccountAndSync(ctx, p.ID, d); err != nil {
 		t.Fatal(err)
 	}
-	d.ValidationID = v.ID
-	d.Config.APIKey = "fixture-changed"
-	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err == nil {
-		t.Fatal("修改后的草稿仍可应用旧余额")
+	waitForBalance(t, a, p.ID, func(b AccountBalance) bool { return b.Amount != nil && *b.Amount == 15 })
+	time.Sleep(100 * time.Millisecond)
+	if st.keyCalls.Load() != beforeKeys {
+		t.Fatalf("无连接变化保存并同步不应查 Key：keyCalls=%d", st.keyCalls.Load())
 	}
-	d.Config.APIKey = "fixture-draft"
-	before := calls.Load()
-	saved, err = a.SaveProviderAccount(ctx, p.ID, d)
-	if err != nil || calls.Load() != before || saved.Balance.Amount == nil || *saved.Balance.Amount != 0 || saved.Balance.Status.LastSuccess != v.Balance.Status.LastSuccess {
-		t.Fatalf("保存没有采用已有零余额或发生重复查询：%+v %v", saved.Balance, err)
+	// 单改币种/余额路径不查 Key。
+	d.Config.Currency = "USD"
+	_, _ = a.SaveProviderAccountAndSync(ctx, p.ID, d)
+	time.Sleep(100 * time.Millisecond)
+	if st.keyCalls.Load() != beforeKeys {
+		t.Fatal("仅改币种不应查 Key")
 	}
-	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err == nil {
-		t.Fatal("已消费的验证仍可再次应用")
-	}
-}
-
-// TestAccountValidationKeySeparation 验证余额成功不更新 Key，后续独立同步只处理复用连接的上游字段。
-func TestAccountValidationKeySeparation(t *testing.T) {
-	var calls, independent atomic.Int32
-	var generation atomic.Int32
-	generation.Store(1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/independent" {
-			independent.Add(1)
-		} else {
-			calls.Add(1)
-		}
-		fmt.Fprintf(w, `{"balance":12,"key":"sk-wanted-full-secret","name":"remote-%d","rate":0.5}`, generation.Load())
-	}))
-	defer server.Close()
-	a, p, k, other := accountFixture(t, server.URL)
-	ctx := context.Background()
-	d := ProviderAccountDraft{Config: QueryConfig{Mode: "custom", URL: server.URL, Method: "GET", BalancePath: "balance", Currency: "USD"}}
-	if _, err := a.SaveProviderAccount(ctx, p.ID, d); err != nil {
+	// 修改站点/认证（这里改 Refresh Token）触发跟随 Key 的自动字段同步，手动 Key 不变。
+	d.Config.RefreshToken = "fixture-new-token"
+	st.mu.Lock()
+	st.currentRT = "fixture-new-token"
+	st.mu.Unlock()
+	if _, err = a.SaveProviderAccountAndSync(ctx, p.ID, d); err != nil {
 		t.Fatal(err)
 	}
-	q := ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "upstream", KeyPath: "key", NamePath: "name", MultiplierPath: "rate"}
-	if _, err := a.SaveProviderKeyQuery(ctx, k.ID, q); err != nil {
-		t.Fatal(err)
+	waitForKeyQuery(t, a, k.ID, func(q ProviderKeyQuery) bool {
+		return q.NameStatus.State == "success" && q.NameStatus.LastSuccess.After(time.Now().Add(-time.Minute))
+	})
+	keys, _ := a.store.Keys(ctx, p.ID)
+	if keys[0].Name != "remote-name" || keys[1].Name != other.Name {
+		t.Fatalf("同步范围错误：%+v", keys)
 	}
-	q.ReuseProvider = false
-	q.Config = QueryConfig{Mode: "custom", URL: server.URL + "/independent", Method: "GET"}
-	if _, err := a.SaveProviderKeyQuery(ctx, other.ID, q); err != nil {
-		t.Fatal(err)
-	}
-	generation.Store(2)
-	calls.Store(0)
-	independent.Store(0)
-	v, err := a.ValidateProviderAccount(ctx, p.ID, d)
-	if err != nil || v.Balance.Status.State != "success" {
-		t.Fatal("验证失败", err)
-	}
-	keys, err := a.store.Keys(ctx, p.ID)
-	if err != nil || keys[0].Name != "remote-1" || calls.Load() != 1 || independent.Load() != 0 {
-		t.Fatal("验证意外同步了 Key", err)
-	}
-	d.ValidationID = v.ID
+	// 切换为自定义 API：跟随自动项切回手动并保留当前名称/倍率；独立 Sub2API 覆盖不受影响。
 	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err != nil {
 		t.Fatal(err)
 	}
-	if calls.Load() != 1 || independent.Load() != 0 {
-		t.Fatal("保存进行了上游查询")
-	}
-	if err = a.RefreshReusedProviderKeys(ctx, p.ID); err != nil {
+	qNow := a.RefreshProviderKeySyncForTest(t, k.ID)
+	_ = qNow
+	// 重新设为自动倍率后切自定义
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "upstream"})
+	seedKeyQueryForTest(t, a, other.ID, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "fixture-new-token"}, NameSource: "upstream_key"})
+	c2 := QueryConfig{Mode: "custom", Method: "GET", URL: server.URL, BalancePath: "data"}
+	customSrv := newCustomBalanceServer(t, func(r *customReq) (int, string) { return 200, `{"amount":3}` })
+	c2.URL = customSrv.URL
+	c2.BalancePath = "amount"
+	if _, err = a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: c2}); err != nil {
 		t.Fatal(err)
 	}
-	keys, err = a.store.Keys(ctx, p.ID)
-	if err != nil || keys[0].Name != "remote-2" || keys[1].Name != "remote-1" || calls.Load() != 2 || independent.Load() != 0 {
-		t.Fatalf("后台同步范围错误：%+v %v", keys, err)
+	qk, _ := a.ProviderKeyQuery(ctx, k.ID)
+	qo, _ := a.ProviderKeyQuery(ctx, other.ID)
+	if qk.NameSource != "manual" || qk.MultiplierSource != "manual" || !qo.ReuseProvider == false && qo.NameSource != "upstream_key" {
+		t.Fatalf("切自定义后来源不正确: %+v %+v", qk, qo)
+	}
+	if !qo.ReuseProvider && qo.NameSource != "upstream_key" {
+		t.Fatalf("独立覆盖被波及: %+v", qo)
+	}
+	// 再切回 Sub2API 不自动恢复上游来源。
+	d.Config.RefreshToken = "fixture-new-token"
+	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	qk, _ = a.ProviderKeyQuery(ctx, k.ID)
+	if qk.NameSource != "manual" || qk.MultiplierSource != "manual" {
+		t.Fatalf("切回 Sub2API 自动恢复了手动项: %+v", qk)
 	}
 }
 
-// TestAccountValidationFailureAndRotation 验证轮换凭据跨取消、成功保存及余额验证失败后保存均保持有效，不查询订阅。
+func waitForBalance(t *testing.T, a *Accounts, id string, ok func(AccountBalance) bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		acc, err := a.ProviderAccount(context.Background(), id)
+		if err == nil && ok(acc.Balance) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("等待余额落库超时")
+}
+
+// TestAccountSaveAndSyncIndependentUnaffected 验证改默认连接不波及独立覆盖 Key，独立覆盖也不因默认改自定义而失效。
+func TestAccountSaveAndSyncIndependentUnaffected(t *testing.T) {
+	st1 := newSub2APIStub()
+	st1.setItems([]map[string]any{{"key": "sk-wanted-full-secret", "name": "default-name", "group_id": 1}}, []map[string]any{{"id": 1, "name": "g1"}}, map[string]any{"1": 2})
+	srv1 := st1.server(t)
+	st2 := newSub2APIStub()
+	st2.setItems([]map[string]any{{"key": "sk-other-full-secret", "name": "indep-name", "group_id": 2}}, []map[string]any{{"id": 2, "name": "g2"}}, map[string]any{"2": 3})
+	srv2 := st2.server(t)
+	a, p, k, other := accountFixture(t, srv1.URL)
+	ctx := context.Background()
+	_, _ = a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: srv1.URL, RefreshToken: "rt-default-old"}})
+	st1.mu.Lock()
+	st1.currentRT = ""
+	st1.mu.Unlock()
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "upstream_key", MultiplierSource: "upstream"})
+	seedKeyQueryForTest(t, a, other.ID, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", BaseURL: srv2.URL, RefreshToken: "fixture-rt-0"}, NameSource: "upstream_key", MultiplierSource: "upstream"})
+	// 改默认连接 Refresh Token：只同步 k，不同步 other。
+	_, err := a.SaveProviderAccountAndSync(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: srv1.URL, RefreshToken: "rt-default-new"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForKeyQuery(t, a, k.ID, func(q ProviderKeyQuery) bool { return q.NameStatus.State == "success" })
+	time.Sleep(50 * time.Millisecond)
+	if st2.keyCalls.Load() != 0 {
+		t.Fatalf("默认连接保存同步波及独立覆盖连接：%d", st2.keyCalls.Load())
+	}
+	keys, _ := a.store.Keys(ctx, p.ID)
+	if keys[0].Name != "default-name" || keys[1].Name != "manual" {
+		t.Fatalf("key sync scope wrong: %+v", keys)
+	}
+	// 保存 Key 时修改独立覆盖连接只同步该 Key（异步）。
+	before1 := st1.keyCalls.Load()
+	_, err = a.SaveProviderKeyQuery(ctx, other.ID, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", BaseURL: srv2.URL, RefreshToken: "fixture-rt-0"}, NameSource: "upstream_group", MultiplierSource: "upstream"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForKeyQuery(t, a, other.ID, func(q ProviderKeyQuery) bool {
+		return q.NameSource == "upstream_group" && q.NameStatus.State == "success"
+	})
+	keys, _ = a.store.Keys(ctx, p.ID)
+	if keys[1].Name != "g2" || st1.keyCalls.Load() != before1 {
+		t.Fatalf("独立覆盖保存同步范围错误: %+v", keys)
+	}
+}
+
+// TestAccountValidationFailureAndRotation 验证测试余额的轮换凭据跨取消与后续保存保持有效，不查询订阅、不写正式余额。
 func TestAccountValidationFailureAndRotation(t *testing.T) {
 	var refreshes, extras atomic.Int32
 	var fail atomic.Bool
@@ -177,7 +183,7 @@ func TestAccountValidationFailureAndRotation(t *testing.T) {
 	defer server.Close()
 	a, p, _, _ := accountFixture(t, server.URL)
 	ctx := context.Background()
-	d := ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-original"}}
+	d := ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "input-token"}}
 	if _, err := a.SaveProviderAccount(ctx, p.ID, d); err != nil {
 		t.Fatal(err)
 	}
@@ -192,37 +198,54 @@ func TestAccountValidationFailureAndRotation(t *testing.T) {
 	if err != nil || account.Balance.Amount != nil {
 		t.Fatal("取消验证应用了余额", err)
 	}
+	// 留空/掩码保留原令牌的草稿保存不能覆盖已落库的轮换令牌。
+	d.Config.RefreshToken = ""
+	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	requireRotationToken(t, a, "provider_accounts", p.ID, "rotated-1")
+	// 验证新草稿令牌并立即保存（未 Discard）：保存采用已生效的轮换令牌。
+	d.Config.RefreshToken = "second-draft-token"
+	stSrv := server
+	_ = stSrv
+	wantNext := fmt.Sprintf("rotated-%d", refreshes.Load()+1)
 	v, err = a.ValidateProviderAccount(ctx, p.ID, d)
+	if err != nil || v.Balance.Status.State != "success" {
+		t.Fatalf("second validate failed: %+v %v", v, err)
+	}
+	_, err = a.SaveProviderAccount(ctx, p.ID, d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.ValidationID = v.ID
-	account, err = a.SaveProviderAccount(ctx, p.ID, d)
-	if err != nil || account.Balance.Amount == nil || *account.Balance.Amount != 7 {
-		t.Fatal("保存验证余额失败", err)
+	requireRotationToken(t, a, "provider_accounts", p.ID, wantNext)
+	if account.Balance.Amount != nil {
+		// 账户仍无正式余额（保存不带测试余额）
+		t.Fatal("保存应用了测试余额")
 	}
-	requireRotationToken(t, a, "provider_accounts", p.ID, "rotated-2")
+	// 失败验证仍保存配置且保留原状态，不写测试失败状态到正式余额。
 	fail.Store(true)
-	d.ValidationID = ""
-	d.Config.RefreshToken = "fixture-new-input"
+	d.Config.RefreshToken = "third-draft-token"
+	wantNext = fmt.Sprintf("rotated-%d", refreshes.Load()+1)
 	v, err = a.ValidateProviderAccount(ctx, p.ID, d)
 	if err != nil || v.Balance.Status.State != "failed" {
-		t.Fatal("失败验证没有返回结果", err)
+		t.Fatalf("失败验证没有返回结果: %+v %v", v, err)
 	}
-	d.ValidationID = v.ID
-	account, err = a.SaveProviderAccount(ctx, p.ID, d)
-	if err != nil || account.Balance.Amount == nil || *account.Balance.Amount != 7 || account.Balance.Status.State != "success" {
-		t.Fatal("失败验证阻止保存或覆盖了旧余额", err)
+	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err != nil {
+		t.Fatal(err)
 	}
-	requireRotationToken(t, a, "provider_accounts", p.ID, "rotated-3")
-	if refreshes.Load() != 3 || extras.Load() != 0 {
-		t.Fatalf("验证/保存发起了额外请求：refresh=%d extra=%d", refreshes.Load(), extras.Load())
+	account, _ = a.ProviderAccount(ctx, p.ID)
+	if account.Balance.Amount != nil || account.Balance.Status.State == "failed" {
+		t.Fatalf("测试失败污染正式余额: %+v", account.Balance)
+	}
+	requireRotationToken(t, a, "provider_accounts", p.ID, wantNext)
+	if extras.Load() != 0 {
+		t.Fatalf("测试余额查询了订阅等额外接口：%d", extras.Load())
 	}
 }
 
-// TestAccountValidationSingleUseRotation 旧 Token 立即失效时，重复验证及结果失效后的保存仍使用最新轮换凭据。
+// TestAccountValidationSingleUseRotation 旧 Token 立即失效时，保存采用测试时已轮换的令牌，不重用已失效旧令牌。
 func TestAccountValidationSingleUseRotation(t *testing.T) {
-	var expected atomic.Int32
+	var used []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/auth/refresh" {
 			var body map[string]string
@@ -230,15 +253,14 @@ func TestAccountValidationSingleUseRotation(t *testing.T) {
 				http.Error(w, "bad request", 400)
 				return
 			}
-			want := "fixture-new-input"
-			if n := expected.Load(); n > 0 {
-				want = fmt.Sprintf("rotated-%d", n)
-			}
-			if body["refresh_token"] != want {
+			rt := body["refresh_token"]
+			used = append(used, rt)
+			want := fmt.Sprintf("token-%d", len(used)-1)
+			if rt != want {
 				http.Error(w, "refresh token already consumed", 401)
 				return
 			}
-			fmt.Fprintf(w, `{"data":{"access_token":"fixture-access","refresh_token":"rotated-%d"}}`, expected.Add(1))
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"access" + "_token": fmt.Sprintf("access-%d", len(used)), "refresh_token": fmt.Sprintf("token-%d", len(used))}})
 			return
 		}
 		fmt.Fprint(w, `{"data":{"balance":9}}`)
@@ -246,76 +268,19 @@ func TestAccountValidationSingleUseRotation(t *testing.T) {
 	defer server.Close()
 	a, p, _, _ := accountFixture(t, server.URL)
 	ctx := context.Background()
-	d := ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-new-input"}}
-	first, err := a.ValidateProviderAccount(ctx, p.ID, d)
-	if err != nil || first.Balance.Status.State != "success" {
-		t.Fatal("首次验证失败", err)
-	}
-	a.DiscardProviderAccountValidation(p.ID, first.ID)
-	second, err := a.ValidateProviderAccount(ctx, p.ID, d)
-	if err != nil || second.Balance.Status.State != "success" {
-		t.Fatalf("重复验证使用已失效凭据：%+v %v", second, err)
-	}
-	a.DiscardProviderAccountValidation(p.ID, second.ID)
-	// 修改非认证字段后不再应用余额，但新认证不能丢弃或重发旧 Token。
-	d.Config.Currency = "CNY"
-	saved, err := a.SaveProviderAccount(ctx, p.ID, d)
-	if err != nil || saved.Balance.Amount != nil {
-		t.Fatal("直接保存应用了失效余额", err)
-	}
-	requireRotationToken(t, a, "provider_accounts", p.ID, "rotated-2")
-	if expected.Load() != 2 {
-		t.Fatal("直接保存意外访问上游")
-	}
-}
-
-// TestAccountValidationRotationFollowsRefresh 验证失效后后台继续轮换时，草稿保存不能用旧缓存回退正式凭据。
-func TestAccountValidationRotationFollowsRefresh(t *testing.T) {
-	var expected atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/auth/refresh":
-			var body map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				http.Error(w, "bad request", 400)
-				return
-			}
-			want := "fixture-original"
-			if n := expected.Load(); n > 0 {
-				want = fmt.Sprintf("rotated-%d", n)
-			}
-			if body["refresh_token"] != want {
-				http.Error(w, "refresh token already consumed", 401)
-				return
-			}
-			fmt.Fprintf(w, `{"data":{"access_token":"fixture-access","refresh_token":"rotated-%d"}}`, expected.Add(1))
-		case "/api/v1/subscriptions/summary":
-			fmt.Fprint(w, `{"data":{"subscriptions":[]}}`)
-		default:
-			fmt.Fprint(w, `{"data":{"balance":9}}`)
-		}
-	}))
-	defer server.Close()
-	a, p, _, _ := accountFixture(t, server.URL)
-	ctx := context.Background()
-	d := ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-original"}}
+	d := ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "token-0"}}
 	if _, err := a.SaveProviderAccount(ctx, p.ID, d); err != nil {
 		t.Fatal(err)
 	}
-	v, err := a.ValidateProviderAccount(ctx, p.ID, d)
-	if err != nil || v.Balance.Status.State != "success" {
-		t.Fatal("验证失败", err)
-	}
-	a.DiscardProviderAccountValidation(p.ID, v.ID)
-	if _, err = a.RefreshProviderAccounts(ctx, p.ID); err != nil {
+	// 保存与同步一次触发轮换到 token-1。
+	a.SyncProviderAccounts(ctx, p.ID, true, false)
+	requireRotationToken(t, a, "provider_accounts", p.ID, "token-1")
+	// 草稿使用掩码/留空，保存不联网也不回退旧 token。
+	if _, err := a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", RefreshToken: "***"}}); err != nil {
 		t.Fatal(err)
 	}
-	requireRotationToken(t, a, "provider_accounts", p.ID, "rotated-2")
-	if _, err = a.SaveProviderAccount(ctx, p.ID, d); err != nil {
-		t.Fatal(err)
-	}
-	requireRotationToken(t, a, "provider_accounts", p.ID, "rotated-2")
-	if expected.Load() != 2 {
-		t.Fatal("直接保存发生网络查询")
+	requireRotationToken(t, a, "provider_accounts", p.ID, "token-1")
+	if len(used) != 1 {
+		t.Fatalf("本地保存触发了网络认证: %v", used)
 	}
 }

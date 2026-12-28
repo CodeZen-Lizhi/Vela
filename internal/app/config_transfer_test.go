@@ -87,14 +87,19 @@ func TestConfigurationTransferUsable(t *testing.T) {
 				return
 			}
 			io.WriteString(w, `{"amount":42}`)
-		case "/key-info":
-			body, _ := io.ReadAll(r.Body)
-			if r.Header.Get("Authorization") != "Bearer query-auth-token" || string(body) != `{"key":"key-a"}` {
-				t.Error("导入后 Key 查询认证或请求体缺失")
+		case "/api/v1/auth/refresh":
+			io.WriteString(w, `{"data":{"access_token":"sub-access-token"}}`)
+		case "/api/v1/keys":
+			if r.Header.Get("Authorization") != "Bearer sub-access-token" {
+				t.Error("导入后 Sub2API Key 查询认证缺失")
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			io.WriteString(w, `{"name":"Upstream Key","rate":0.4}`)
+			io.WriteString(w, `{"data":{"total":1,"items":[{"key":"key-a","name":"Upstream Key","group_id":1}]}}`)
+		case "/api/v1/groups/available":
+			io.WriteString(w, `{"data":[{"id":1,"name":"g"}]}`)
+		case "/api/v1/groups/rates":
+			io.WriteString(w, `{"data":{"1":0.4}}`)
 		default:
 			if r.Header.Get("Authorization") != "Bearer key-a" || r.URL.Path != "/v1/chat/completions" {
 				t.Error("调用认证或请求地址未搬运")
@@ -106,7 +111,7 @@ func TestConfigurationTransferUsable(t *testing.T) {
 	if _, err := s.accounts.SaveProviderAccount(ctx, source.provider.ID, providers.ProviderAccountDraft{Config: providers.QueryConfig{Mode: "custom", URL: source.provider.URL + "/balance", Method: "GET", Headers: `{"Authorization":"Bearer balance-auth-token"}`, BalancePath: "amount", Currency: "USD"}, MonthlyQuota: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.accounts.SaveProviderKeyQuery(ctx, source.keys[0].ID, providers.ProviderKeyQueryDraft{Config: providers.QueryConfig{Mode: "custom", URL: source.provider.URL + "/key-info", Method: "POST", Headers: `{"Authorization":"Bearer query-auth-token"}`, Body: `{"key":"key-a"}`}, NameSource: "upstream_key", MultiplierSource: "upstream", NamePath: "name", MultiplierPath: "rate"}); err != nil {
+	if _, err := s.accounts.SaveProviderKeyQuery(ctx, source.keys[0].ID, providers.ProviderKeyQueryDraft{ReuseProvider: false, Config: providers.QueryConfig{Mode: "sub2api", BaseURL: source.provider.URL, RefreshToken: "fixture-sub2-rt"}, NameSource: "upstream_key", MultiplierSource: "upstream"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := source.policy.SaveStrategy(ctx, scheduling.CostBased); err != nil {

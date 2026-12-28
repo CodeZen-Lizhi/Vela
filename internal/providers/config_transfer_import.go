@@ -59,6 +59,8 @@ func (s *Store) ImportConfiguration(ctx context.Context, tx *sql.Tx, value Confi
 	if err != nil {
 		return nil, err
 	}
+	// 整包导入可替换任意连接，统一在下一次认证前重建索引。
+	s.authIndex = nil
 	result := make(map[string]string, len(plan))
 	for _, p := range plan {
 		if err = s.importConfigurationProvider(ctx, tx, p, modelIDs, overwrite, master); err != nil {
@@ -346,12 +348,16 @@ func (s *Store) importConfigurationKeyQuery(ctx context.Context, tx *sql.Tx, id 
 	}
 	status.KeyID, status.Config = id, QueryConfig{}
 	status.ReuseProvider, status.NameSource, status.MultiplierSource = q.ReuseProvider, q.NameSource, q.MultiplierSource
-	status.NamePath, status.GroupPath, status.MultiplierPath, status.KeyPath = q.NamePath, q.GroupPath, q.MultiplierPath, q.KeyPath
 	return writeConfigurationQuery(ctx, tx, "provider_key_queries", id, q.Config, status, master)
 }
 
 // writeConfigurationQuery 在当前事务用目的身份绑定密文，并更新配置世代以拒绝导入前正在运行的查询写回。
 func writeConfigurationQuery(ctx context.Context, tx *sql.Tx, table, id string, config QueryConfig, value any, master []byte) error {
+	return writeAccountTx(ctx, tx, table, id, config, value, master, rand.Text())
+}
+
+// writeAccountTx 在同一事务写入加密账户连接和状态；轮换保留调用方核对过的配置世代。
+func writeAccountTx(ctx context.Context, tx *sql.Tx, table, id string, config QueryConfig, value any, master []byte, rev string) error {
 	column := "provider_id"
 	if table == "provider_key_queries" {
 		column = "key_id"
@@ -370,6 +376,6 @@ func writeConfigurationQuery(ctx context.Context, tx *sql.Tx, table, id string, 
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO "+table+"("+column+",secret,document,revision) VALUES(?,?,?,?) ON CONFLICT("+column+") DO UPDATE SET secret=excluded.secret,document=excluded.document,revision=excluded.revision", id, sealed, string(doc), rand.Text())
+	_, err = tx.ExecContext(ctx, "INSERT INTO "+table+"("+column+",secret,document,revision) VALUES(?,?,?,?) ON CONFLICT("+column+") DO UPDATE SET secret=excluded.secret,document=excluded.document,revision=excluded.revision", id, sealed, string(doc), rev)
 	return err
 }

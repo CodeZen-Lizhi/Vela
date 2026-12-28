@@ -24,13 +24,31 @@ func (s *VelaService) ProviderAccount(ctx context.Context, providerID string) (p
 	return a.ProviderAccount(ctx, providerID)
 }
 
-// SaveProviderAccount 只保存账户；可采用当前草稿已验证的余额，不触发上游查询。
+// SaveProviderAccount 只本地保存账户配置，不触发上游查询。
 func (s *VelaService) SaveProviderAccount(ctx context.Context, providerID string, draft providers.ProviderAccountDraft) (providers.ProviderAccount, error) {
 	a, e := s.accountManager()
 	if e != nil {
 		return providers.ProviderAccount{}, e
 	}
 	return a.SaveProviderAccount(ctx, providerID, draft)
+}
+
+// SaveProviderAccountAndSync 保存账户配置成功后立即后台同步余额与受影响自动 Key 字段。
+func (s *VelaService) SaveProviderAccountAndSync(ctx context.Context, providerID string, draft providers.ProviderAccountDraft) (providers.ProviderAccount, error) {
+	a, e := s.accountManager()
+	if e != nil {
+		return providers.ProviderAccount{}, e
+	}
+	return a.SaveProviderAccountAndSync(ctx, providerID, draft)
+}
+
+// ProviderKeyDetailsBatch 一次读取指定供应商全部 Key 的来源、状态与模型权限。
+func (s *VelaService) ProviderKeyDetailsBatch(ctx context.Context, providerID string) (providers.ProviderKeyDetailsBatch, error) {
+	a, e := s.accountManager()
+	if e != nil {
+		return providers.ProviderKeyDetailsBatch{}, e
+	}
+	return a.KeyDetailsBatch(ctx, providerID)
 }
 
 // ProviderKeyQuery 只读取本地 Key 查询配置与状态。
@@ -95,15 +113,6 @@ func (s *VelaService) DiscardProviderAccountValidation(providerID, validationID 
 	}
 	a.DiscardProviderAccountValidation(providerID, validationID)
 	return nil
-}
-
-// RefreshReusedProviderKeys 在验证并保存后独立同步复用账户连接的 Key，不重复查询余额。
-func (s *VelaService) RefreshReusedProviderKeys(ctx context.Context, providerID string) error {
-	a, err := s.accountManager()
-	if err != nil {
-		return err
-	}
-	return a.RefreshReusedProviderKeys(ctx, providerID)
 }
 
 // ProviderDashboard 单次读取供应商列表与总览关注项需要的本地数据，不发起上游请求。

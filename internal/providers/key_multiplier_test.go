@@ -9,8 +9,11 @@ import (
 
 // TestSetKeyMultiplier 验证真实落库、零值和上限、无关配置与凭据保留，以及自动来源拒绝写入。
 func TestSetKeyMultiplier(t *testing.T) {
-	a, p := combinedFixture(t, "https://api.example.com")
 	ctx := context.Background()
+	a, p := combinedFixture(t, "https://api.example.com")
+	if _, err := a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: "https://api.example.com", RefreshToken: "fixture-rt"}}); err != nil {
+		t.Fatal(err)
+	}
 	k, err := a.store.CreateKey(ctx, p.ID, keyDraft("manual", "fixture-secret", 3))
 	if err != nil {
 		t.Fatal(err)

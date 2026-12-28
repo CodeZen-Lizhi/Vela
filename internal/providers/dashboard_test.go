@@ -30,7 +30,7 @@ func TestProviderDashboard(t *testing.T) {
 	if err = f.store.SaveModelPermissions(ctx, f.keys[1], ProviderModelPermissions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.SaveProviderAccount(ctx, f.provider, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "private-account"}}); err != nil {
+	if _, err = a.SaveProviderAccount(ctx, f.provider, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: "https://local.example", RefreshToken: "fixture-rt", APIKey: "private-account"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = a.SaveProviderKeyQuery(ctx, f.keys[0], ProviderKeyQueryDraft{ReuseProvider: true, MultiplierSource: "manual", NameSource: "manual"}); err != nil {
@@ -51,7 +51,7 @@ func TestProviderDashboard(t *testing.T) {
 	if len(keys) != 2 || keys[0].ID != f.keys[1] || keys[0].AllModels || len(data.Permissions[keys[0].ID]) != 0 || !reflect.DeepEqual(data.Permissions[keys[1].ID], f.ids[:1]) {
 		t.Fatalf("凭据、权限或优先级错误: %+v", keys)
 	}
-	if data.Accounts[f.provider].Mode != "usage_api" || data.Accounts[f.provider].Amount != nil || data.Queries[f.keys[0]].MultiplierSource != "manual" {
+	if data.Accounts[f.provider].Mode != "sub2api" || data.Accounts[f.provider].Amount != nil || data.Queries[f.keys[0]].MultiplierSource != "manual" {
 		t.Fatal("余额或倍率来源不正确")
 	}
 	raw, err := json.Marshal(data)

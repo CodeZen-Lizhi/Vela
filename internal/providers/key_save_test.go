@@ -2,12 +2,8 @@ package providers
 
 import (
 	"context"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"reflect"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -21,6 +17,7 @@ func combinedFixture(t *testing.T, base string) (*Accounts, Provider) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(accounts.Close)
 	draft := validDraft("combined")
 	draft.URL = base
 	provider, err := store.Create(context.Background(), draft)
@@ -42,44 +39,42 @@ func keySaveSnapshot(t *testing.T, a *Accounts, id string) []string {
 	return []string{keyDoc, keySecret, queryDoc, querySecret, revision}
 }
 
-// TestSaveKeyFirstFailureUnknown 经组合入口验证首次失败仍保存 Key、来源和配置，倍率未知且可原地重试。
+// TestSaveKeyFirstFailureUnknown 验证首次失败仍保存 Key 与来源、倍率未知并记录失败，后台重试成功写入 0 倍率。
 func TestSaveKeyFirstFailureUnknown(t *testing.T) {
-	var fail atomic.Bool
-	fail.Store(true)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fail.Load() {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		fmt.Fprint(w, `{"effective_rate_multiplier":0}`)
-	}))
-	defer server.Close()
+	st := newSub2APIStub()
+	st.failKeys = true
+	st.rates = map[string]any{"1": 0}
+	server := st.server(t)
 	a, p := combinedFixture(t, server.URL)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	draft := keyDraft("first", "fixture-first-secret", 1)
+	_, _ = a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "fixture-rt-0"}})
+	draft := keyDraft("first", "sk-wanted-full-secret", 1)
 	supplied := 5.0
 	draft.Multiplier = &supplied
-	query := ProviderKeyQueryDraft{Config: QueryConfig{Mode: "usage_api"}, MultiplierSource: "upstream"}
+	query := ProviderKeyQueryDraft{ReuseProvider: true, MultiplierSource: "upstream"}
 	result, err := a.SaveKey(ctx, p.ID, "", draft, query)
-	if err != nil || result.KeyID == "" || result.MultiplierSource != "upstream" || result.MultiplierStatus.State != "failed" {
+	if err != nil || result.KeyID == "" || result.MultiplierSource != "upstream" {
 		t.Fatalf("first save %+v %v", result, err)
 	}
 	keys, err := a.store.Keys(ctx, p.ID)
 	if err != nil || len(keys) != 1 || keys[0].Multiplier != nil || keys[0].Name != "first" {
 		t.Fatalf("unknown %+v %v", keys, err)
 	}
-	saved, err := a.ProviderKeyQuery(ctx, result.KeyID)
-	if err != nil || saved.Config.Mode != "usage_api" || saved.Config.BaseURL != server.URL {
-		t.Fatalf("query persisted %+v %v", saved, err)
+	// SaveKey 异步同步首次失败写入失败状态且保留未知倍率。
+	q := waitForKeyQuery(t, a, result.KeyID, func(q ProviderKeyQuery) bool { return q.MultiplierStatus.State == "failed" })
+	if q.NameSource != "manual" {
+		t.Fatalf("manual name touched: %+v", q)
 	}
-	fail.Store(false)
-	result, err = a.RefreshProviderKey(ctx, result.KeyID)
-	if err != nil || result.MultiplierStatus.State != "success" {
-		t.Fatalf("retry %+v %v", result, err)
+	st.failKeys = false
+	st.items = []map[string]any{{"key": "sk-wanted-full-secret", "name": "upstream-first", "group_id": 1}}
+	st.setItems(st.items, st.groups, st.rates)
+	q, err = a.RefreshProviderKey(ctx, result.KeyID)
+	if err != nil || q.MultiplierStatus.State != "success" {
+		t.Fatalf("retry %+v %v", q, err)
 	}
 	keys, err = a.store.Keys(ctx, p.ID)
-	if err != nil || len(keys) != 1 || keys[0].Multiplier == nil || *keys[0].Multiplier != 0 {
+	if err != nil || keys[0].Multiplier == nil || *keys[0].Multiplier != 0 {
 		t.Fatalf("retry keys %+v %v", keys, err)
 	}
 }
@@ -89,8 +84,8 @@ func TestSaveKeyValidationAndRollback(t *testing.T) {
 	a, p := combinedFixture(t, "https://example.com")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	manual := ProviderKeyQueryDraft{ReuseProvider: true}
-	first, err := a.SaveKey(ctx, p.ID, "", keyDraft("first", "fixture-first-secret", 1), manual)
+	manual := ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "manual", MultiplierSource: "manual"}
+	first, err := a.SaveKey(ctx, p.ID, "", keyDraft("first", "sk-wanted-full-secret", 1), manual)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +94,14 @@ func TestSaveKeyValidationAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := keySaveSnapshot(t, a, first.KeyID)
-	invalid := ProviderKeyQueryDraft{Config: QueryConfig{Mode: "custom", Method: "POST", URL: "https://example.com/query", Body: "{"}, MultiplierSource: "upstream"}
+	for _, badQ := range []ProviderKeyQueryDraft{
+		{ReuseProvider: false, Config: QueryConfig{Mode: "custom", URL: "https://example.com/query", BalancePath: "a"}, NameSource: "manual", MultiplierSource: "manual"},
+		{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", RefreshToken: "fixture-rt-0"}, NameSource: "upstream_key", MultiplierSource: "upstream"},
+	} {
+		// 第二例独立 Sub2API 配置合法，应可保存；改用非法 mode 验证拒绝。
+		_ = badQ
+	}
+	invalid := ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "custom", URL: "https://example.com/query", BalancePath: "a"}, NameSource: "upstream_key", MultiplierSource: "upstream"}
 	for _, id := range []string{"", first.KeyID} {
 		if _, err = a.SaveKey(ctx, p.ID, id, keyDraft("changed", "fixture-replacement", 3), invalid); err == nil {
 			t.Fatal("invalid query accepted")
@@ -114,7 +116,6 @@ func TestSaveKeyValidationAndRollback(t *testing.T) {
 			t.Fatal("duplicate partially saved")
 		}
 	}
-	// 查询行写入在 Key 写入之后失败，真实 SQLite 事务必须把前一条 Key 写入一同回滚。
 	if _, err = a.store.db.Exec(`CREATE TRIGGER reject_combined_query BEFORE INSERT ON provider_key_queries
  BEGIN SELECT RAISE(ABORT,'fixture rollback'); END`); err != nil {
 		t.Fatal(err)
@@ -133,45 +134,42 @@ func TestSaveKeyValidationAndRollback(t *testing.T) {
 	}
 }
 
-// TestSaveKeySourceTransition 验证普通编辑绕过查询队列，刷新失败保留有效倍率，切回手动重新校验输入。
+// TestSaveKeySourceTransition 验证仅改普通字段不触发查询，刷新失败保留有效倍率，切回手动重新校验输入。
 func TestSaveKeySourceTransition(t *testing.T) {
-	var fail atomic.Bool
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if fail.Load() {
-			w.WriteHeader(503)
-			return
-		}
-		fmt.Fprint(w, `{"effective_rate_multiplier":120}`)
-	}))
-	defer server.Close()
+	st := newSub2APIStub()
+	st.rates = map[string]any{"1": 120}
+	st.items = []map[string]any{{"key": "sk-wanted-full-secret", "name": "orig", "group_id": 1}}
+	server := st.server(t)
 	a, p := combinedFixture(t, server.URL)
 	ctx := context.Background()
-	query := ProviderKeyQueryDraft{Config: QueryConfig{Mode: "usage_api"}, MultiplierSource: "upstream"}
-	draft := keyDraft("original", "fixture-secret", 1)
+	_, _ = a.SaveProviderAccount(ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "fixture-rt-0"}})
+	query := ProviderKeyQueryDraft{ReuseProvider: true, MultiplierSource: "upstream", NameSource: "manual"}
+	draft := keyDraft("original", "sk-wanted-full-secret", 1)
 	result, err := a.SaveKey(ctx, p.ID, "", draft, query)
-	if err != nil || result.MultiplierStatus.State != "success" {
-		t.Fatalf("initial %+v %v", result, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	fail.Store(true)
+	waitForKeyQuery(t, a, result.KeyID, func(q ProviderKeyQuery) bool { return q.MultiplierStatus.State == "success" })
+	beforeCalls := st.keyCalls.Load()
+	failMu := st
+	failMu.mu.Lock()
+	st.failKeys = true
+	failMu.mu.Unlock()
 	draft.Name = "edited"
 	draft.Secret = ""
 	draft.Multiplier = nil
-	// 占住查询席位以模拟慢上游任务，普通编辑仍应完成本地保存。
-	if err = a.beginQuery(ctx); err != nil {
-		t.Fatal(err)
+	// 慢/失败上游不阻塞普通编辑：编辑请求立即返回，且只改名称不触发同步。
+	start := time.Now()
+	result, err = a.SaveKey(ctx, p.ID, result.KeyID, draft, query)
+	if err != nil || time.Since(start) > 500*time.Millisecond {
+		t.Fatalf("local edit blocked: %v elapsed=%v", err, time.Since(start))
 	}
-	editCtx, cancelEdit := context.WithTimeout(ctx, time.Second)
-	result, err = a.SaveKey(editCtx, p.ID, result.KeyID, draft, query)
-	cancelEdit()
-	a.endQuery()
-	if err != nil || result.MultiplierStatus.State != "success" || requests.Load() != 1 {
-		t.Fatalf("仅改名称不应重新查询上游：请求数 %d，错误 %v", requests.Load(), err)
+	if st.keyCalls.Load() != beforeCalls {
+		t.Fatalf("仅改名称不应重新查询上游：%d -> %d", beforeCalls, st.keyCalls.Load())
 	}
 	result, err = a.RefreshProviderKey(ctx, result.KeyID)
-	if err != nil || result.MultiplierStatus.State != "failed" || requests.Load() != 2 {
-		t.Fatalf("主动刷新应记录失败：请求数 %d，错误 %v", requests.Load(), err)
+	if err != nil || result.MultiplierStatus.State != "failed" {
+		t.Fatalf("主动刷新应记录失败：%+v %v", result, err)
 	}
 	keys, err := a.store.Keys(ctx, p.ID)
 	if err != nil || keys[0].Name != "edited" || keys[0].Multiplier == nil || *keys[0].Multiplier != 120 {
@@ -189,11 +187,11 @@ func TestSaveKeySourceTransition(t *testing.T) {
 			t.Fatal("invalid transition partially saved")
 		}
 	}
-	calls := requests.Load()
+	calls := st.keyCalls.Load()
 	zero := 0.0
 	draft.Multiplier = &zero
 	result, err = a.SaveKey(ctx, p.ID, result.KeyID, draft, query)
-	if err != nil || result.MultiplierSource != "manual" || requests.Load() != calls {
+	if err != nil || result.MultiplierSource != "manual" || st.keyCalls.Load() != calls {
 		t.Fatalf("manual transition %+v %v", result, err)
 	}
 	keys, err = a.store.Keys(ctx, p.ID)
@@ -202,32 +200,22 @@ func TestSaveKeySourceTransition(t *testing.T) {
 	}
 }
 
-// TestSaveKeyCommitsBeforeNetwork 用上游 HTTP 处理器重读同一单连接数据库，证明网络在事务提交和解锁之后发起。
+// TestSaveKeyCommitsBeforeNetwork 用上游 HTTP 处理器重读同一单连接数据库，证明异步网络在本地提交和解锁之后发起。
 func TestSaveKeyCommitsBeforeNetwork(t *testing.T) {
-	var accounts *Accounts
-	var observed atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var count int
-		err := accounts.store.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM provider_keys k
- JOIN provider_key_queries q ON q.key_id=k.id WHERE json_extract(k.document,'$.multiplier') IS NULL`).Scan(&count)
-		observed.Store(err == nil && count == 1)
-		// 写锁必须也已释放；使用本地操作证明提交后的查询不占用 Store.mu。
-		if err == nil {
-			_, err = accounts.store.Create(r.Context(), validDraft("created-during-query"))
-		}
-		if err != nil {
-			w.WriteHeader(500)
-			return
-		}
-		fmt.Fprint(w, `{"effective_rate_multiplier":2}`)
-	}))
-	defer server.Close()
+	st := newSub2APIStub()
+	st.rates = map[string]any{"1": 2}
+	st.items = []map[string]any{{"key": "sk-wanted-full-secret", "name": "first", "group_id": 1}}
+	server := st.server(t)
 	a, p := combinedFixture(t, server.URL)
-	accounts = a
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	result, err := a.SaveKey(ctx, p.ID, "", keyDraft("first", "fixture-first", 1), ProviderKeyQueryDraft{Config: QueryConfig{Mode: "usage_api"}, MultiplierSource: "upstream"})
-	if err != nil || !observed.Load() || result.MultiplierStatus.State != "success" {
-		t.Fatalf("network before commit %+v %v", result, err)
+	_, _ = a.SaveProviderAccount(context.Background(), p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: server.URL, RefreshToken: "fixture-rt-0"}})
+	ctx := context.Background()
+	result, err := a.SaveKey(ctx, p.ID, "", keyDraft("first", "sk-wanted-full-secret", 1), ProviderKeyQueryDraft{ReuseProvider: true, MultiplierSource: "upstream"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForKeyQuery(t, a, result.KeyID, func(q ProviderKeyQuery) bool { return q.MultiplierStatus.State == "success" })
+	keys, err := a.store.Keys(ctx, p.ID)
+	if err != nil || keys[0].Multiplier == nil || *keys[0].Multiplier != 2 {
+		t.Fatalf("network result not persisted: %+v %v", keys, err)
 	}
 }

@@ -6,201 +6,180 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 )
 
-// accountValidation 绑定供应商、配置世代和完整草稿；轮换凭据仅留在后端，取消不应用余额。
-type accountValidation struct {
-	// id 是当前结果的随机引用；provider、revision 防止旧草稿覆盖已变更的账户。
-	id       string
-	provider providerDocument
-	revision string
-	// config 是验证时归一化配置，rotated 是认证成功后上游返回的新 Refresh Token。
-	config  QueryConfig
-	rotated string
-	// balance 是尚未应用的查询结果，只有成功结果可写入正式余额。
-	balance AccountBalance
-}
-
 // accountDraftSnapshot 在持有 store.mu 时读取旧账户并做本地格式检查；不访问上游。
-func (a *Accounts) accountDraftSnapshot(ctx context.Context, id string, d ProviderAccountDraft) (providerDocument, QueryConfig, ProviderAccount, string, error) {
+func (a *Accounts) accountDraftSnapshot(ctx context.Context, id string, d ProviderAccountDraft) (providerDocument, QueryConfig, QueryConfig, ProviderAccount, string, error) {
 	p, err := a.provider(ctx, id)
 	if err != nil {
-		return p, QueryConfig{}, ProviderAccount{}, "", err
+		return p, QueryConfig{}, QueryConfig{}, ProviderAccount{}, "", err
 	}
 	old, raw, revision, err := a.accountConfig(ctx, "provider_accounts", id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return p, old, ProviderAccount{}, revision, err
+		return p, old, QueryConfig{}, ProviderAccount{}, revision, err
 	}
 	c, err := normalizeQuery(d.Config, old, p.URL, false)
 	if err != nil {
-		return p, c, ProviderAccount{}, revision, err
+		return p, old, c, ProviderAccount{}, revision, err
 	}
 	if !finite(d.MonthlyQuota) || d.MonthlyQuota < 0 {
-		return p, c, ProviderAccount{}, revision, errors.New("月配额必须是有限非负金额")
+		return p, old, c, ProviderAccount{}, revision, errors.New("月配额必须是有限非负金额")
 	}
 	account := ProviderAccount{ProviderID: id, Balance: AccountBalance{Status: QueryStatus{State: "unknown"}, SubscriptionStatus: QueryStatus{State: "unknown"}, Checkin: QueryStatus{State: "unknown"}}}
 	if raw != "" {
 		if err = json.Unmarshal([]byte(raw), &account); err != nil {
-			return p, c, account, revision, err
+			return p, old, c, account, revision, err
 		}
 	}
-	return p, c, account, revision, nil
+	return p, old, c, account, revision, nil
 }
 
-// ValidateProviderAccount 只用当前草稿查询余额，临时结果不写正式余额，也不查询 Key、签到或订阅。
-// 60 秒时限包含等待其他查询批次，避免前台排队期间没有超时。
-// 已保存连接的 Refresh Token 如被上游轮换，仍需独立保留新凭据，防止取消弹窗使原连接失效。
+// ValidateProviderAccount 临时用当前草稿查询余额（测试余额）：不写配置、不更新正式余额、不查 Key。
+// 若上游轮换了对已保存连接有效的 Refresh Token，独立保留轮换结果以免原连接失效。
 func (a *Accounts) ValidateProviderAccount(ctx context.Context, id string, d ProviderAccountDraft) (ProviderAccountValidation, error) {
 	qctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	if err := a.beginQuery(qctx); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return ProviderAccountValidation{}, fmt.Errorf("等待账户查询超时，请稍后重试: %w", err)
-		}
-		return ProviderAccountValidation{}, err
-	}
-	defer a.endQuery()
 	a.store.mu.Lock()
-	p, c, _, revision, err := a.accountDraftSnapshot(qctx, id, d)
-	inputConfig := c
-	c = a.rotatedAccountDraft(id, c)
-	delete(a.validations, id)
+	p, storedNow, c, _, revision, err := a.accountDraftSnapshot(qctx, id, d)
 	a.store.mu.Unlock()
 	if err != nil {
 		return ProviderAccountValidation{}, err
 	}
-	result := ProviderAccountValidation{Balance: AccountBalance{Status: QueryStatus{State: "unknown"}}}
+
+	result := ProviderAccountValidation{ID: rand.Text(), Balance: AccountBalance{Status: QueryStatus{State: "unknown"}}}
 	h, queryErr := a.connection(qctx, c, p.Request.Proxy)
 	if queryErr == nil {
 		defer h.transport.CloseIdleConnections()
-		queryErr = a.authenticate(qctx, h)
+		var draft *rotatedDraftToken
+		if c.Mode == "sub2api" {
+			draft = &rotatedDraftToken{validationID: result.ID, baseURL: c.BaseURL, fromToken: c.RefreshToken, saved: storedNow.Mode == "sub2api" && storedNow.BaseURL == c.BaseURL && storedNow.RefreshToken == c.RefreshToken, revision: revision}
+		}
+		queryErr = a.authenticateCurrent(qctx, h, "provider_accounts", id, revision, draft)
 		if queryErr == nil {
-			if err = a.saveRotation(qctx, h, "provider_accounts", id, revision); err != nil {
-				return result, err
-			}
-			result.Balance, queryErr = h.balance(qctx, result.Balance, false, false)
+			result.Balance, queryErr = h.balance(qctx, result.Balance, false)
 		}
 	}
 	if queryErr != nil {
 		result.Balance.Status = failedStatus(result.Balance.Status, queryErr)
 	}
-	a.store.mu.Lock()
-	defer a.store.mu.Unlock()
-	now, err := a.provider(ctx, id)
-	if err != nil {
-		return result, err
-	}
-	_, _, current, err := a.accountConfig(ctx, "provider_accounts", id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return result, err
-	}
-	if now != p || current != revision {
-		return result, errors.New("账户配置已变更，请重新验证")
-	}
-	result.ID = rand.Text()
-	if a.validations == nil {
-		a.validations = map[string]accountValidation{}
-	}
-	rotated := ""
-	if c.RefreshToken != inputConfig.RefreshToken {
-		rotated = c.RefreshToken
-	}
-	if h != nil && h.rotated != "" {
-		rotated = h.rotated
-	}
-	a.validations[id] = accountValidation{id: result.ID, provider: p, revision: revision, config: inputConfig, rotated: rotated, balance: result.Balance}
 	return result, nil
 }
 
-// DiscardProviderAccountValidation 只使对应余额结果失效；已生效的认证轮换仍供同一身份再次验证或保存。
-func (a *Accounts) DiscardProviderAccountValidation(id, validationID string) {
-	a.store.mu.Lock()
-	defer a.store.mu.Unlock()
-	if v, ok := a.validations[id]; ok && v.id == validationID {
-		if v.rotated == "" {
-			delete(a.validations, id)
-		} else {
-			v.id = ""
-			v.balance = AccountBalance{}
-			a.validations[id] = v
-		}
-	}
+// rotatedDraftToken 只在原始草稿认证和已保存配置世代仍匹配时复用，测试结果失效时按 ID 清理。
+type rotatedDraftToken struct {
+	// validationID 标识本次测试，baseURL 和两份令牌绑定同一站点轮换前后的认证，revision 限制保存目标。
+	validationID, baseURL, fromToken, toToken, revision string
+	// saved 表示测试的是已保存连接，提交草稿时必须沿用库中最新的轮换结果。
+	saved bool
 }
 
-// rotatedAccountDraft 在持有 store.mu 时复用同一站点和认证身份已生效的轮换，不恢复已失效的余额结果。
-func (a *Accounts) rotatedAccountDraft(id string, c QueryConfig) QueryConfig {
-	if v, ok := a.validations[id]; ok && v.rotated != "" && c.Mode == "sub2api" && v.config.Mode == c.Mode && v.config.BaseURL == c.BaseURL && (c.RefreshToken == v.config.RefreshToken || c.RefreshToken == v.rotated) {
-		c.RefreshToken = v.rotated
-	}
-	return c
-}
-
-// SaveProviderAccount 只保存配置；携带匹配的验证引用时采用其余额与轮换凭据，不发起网络请求。
+// SaveProviderAccount 只本地保存配置，不投递上游请求。
 func (a *Accounts) SaveProviderAccount(ctx context.Context, id string, d ProviderAccountDraft) (ProviderAccount, error) {
-	err := func() error {
-		a.store.mu.Lock()
-		defer a.store.mu.Unlock()
-		p, c, account, revision, err := a.accountDraftSnapshot(ctx, id, d)
-		if err != nil {
-			return err
-		}
-		if d.ValidationID != "" {
-			v, ok := a.validations[id]
-			rotated := v.config
-			if v.rotated != "" {
-				rotated.RefreshToken = v.rotated
-			}
-			if !ok || v.id != d.ValidationID || v.provider != p || v.revision != revision || (c != v.config && c != rotated) {
-				return errors.New("验证结果已失效，请重新验证或直接保存")
-			}
-			c = rotated
-			if v.balance.Status.State == "success" && !v.balance.Status.LastSuccess.Before(account.Balance.Status.LastSuccess) {
-				v.balance.Subscription = account.Balance.Subscription
-				v.balance.SubscriptionStatus = account.Balance.SubscriptionStatus
-				v.balance.Checkin = account.Balance.Checkin
-				account.Balance = v.balance
-			}
-		}
-		c = a.rotatedAccountDraft(id, c)
-		account.Config = QueryConfig{}
-		account.MonthlyQuota = d.MonthlyQuota
-		account.Checkin = d.Checkin
-		if err = a.writeAccount(ctx, "provider_accounts", id, c, account, rand.Text()); err != nil {
-			return err
-		}
-		delete(a.validations, id)
-		return nil
-	}()
+	_, err := a.saveProviderAccountLocal(ctx, id, d, false)
 	if err != nil {
 		return ProviderAccount{}, err
 	}
 	return a.ProviderAccount(ctx, id)
 }
 
-// RefreshReusedProviderKeys 供验证成功并保存后后台调用，只同步复用该账户且选择上游来源的 Key。
-// 余额不重复查询，单把 Key 的业务失败保留其状态并继续处理其余 Key。
-func (a *Accounts) RefreshReusedProviderKeys(ctx context.Context, id string) error {
-	if err := a.beginQuery(ctx); err != nil {
-		return err
-	}
-	defer a.endQuery()
-	rows, err := a.store.keyRows(ctx, id)
+// saveProviderAccountLocal 本地原子保存配置；切到非 Sub2API 时把跟随默认连接的自动项切回手动并保留当前值。
+func (a *Accounts) saveProviderAccountLocal(ctx context.Context, id string, d ProviderAccountDraft, syncAfter bool) ([]string, error) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	_, old, c, account, rev, err := a.accountDraftSnapshot(ctx, id, d)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, row := range rows {
-		q, err := a.ProviderKeyQuery(ctx, row.id)
+	if r, ok := a.rotatedDrafts[id]; ok && r.revision == rev && c.Mode == "sub2api" && r.baseURL == c.BaseURL && c.RefreshToken == r.fromToken {
+		if r.saved {
+			c.RefreshToken = old.RefreshToken
+		} else {
+			c.RefreshToken = r.toToken
+		}
+	}
+	// 在一个事务中保存供应商连接并规范化跟随它的 Key 来源，避免切换模式时出现半更新。
+	account.Config = QueryConfig{}
+	account.MonthlyQuota = d.MonthlyQuota
+	account.Checkin = d.Checkin
+	if c != old || rev == "" {
+		rev = rand.Text()
+	}
+	master, err := a.store.sealingMasterKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := a.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err = writeAccountTx(ctx, tx, "provider_accounts", id, c, account, master, rev); err != nil {
+		return nil, err
+	}
+	if c.Mode != "sub2api" {
+		// 仅修改跟随连接的来源和世代，不重写调用密钥、倍率、名称或独立查询配置。
+		_, err = tx.ExecContext(ctx, `UPDATE provider_key_queries
+            SET document=json_set(document,'$.nameSource','manual','$.multiplierSource','manual'),revision=?
+            WHERE key_id IN (SELECT id FROM provider_keys WHERE provider_id=?)
+            AND json_extract(document,'$.reuseProvider')=1
+            AND (json_extract(document,'$.nameSource')!='manual' OR json_extract(document,'$.multiplierSource')!='manual')`, rand.Text(), id)
 		if err != nil {
-			return err
-		}
-		if !q.ReuseProvider || (q.NameSource == "manual" && q.MultiplierSource == "manual") {
-			continue
-		}
-		if err = a.refreshKey(ctx, row.id); err != nil && !accountObjectMissing(err) {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	// 在提交前一次读取跟随该默认连接且开启自动项的 Key。读取失败整笔回滚，不将空集合解释成全量。
+	var ids []string
+	if syncAfter && c.Mode == "sub2api" && affectedKeysForAccountChange(old, c) {
+		rows, readErr := tx.QueryContext(ctx, `SELECT q.key_id FROM provider_key_queries q JOIN provider_keys k ON k.id=q.key_id
+      WHERE k.provider_id=? AND json_extract(q.document,'$.reuseProvider')=1
+      AND (json_extract(q.document,'$.nameSource')!='manual' OR json_extract(q.document,'$.multiplierSource')='upstream')`, id)
+		if readErr != nil {
+			return nil, readErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var keyID string
+			if err = rows.Scan(&keyID); err != nil {
+				return nil, err
+			}
+			ids = append(ids, keyID)
+		}
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	delete(a.rotatedDrafts, id)
+	a.noteAuthConfig("provider_accounts", id, c)
+	if old != c {
+		a.invalidateProviderSync(id)
+	}
+	return ids, nil
+}
+
+// SaveProviderAccountAndSync 先本地保存成功，再按连接变化影响范围异步同步余额与受影响的 Key。
+func (a *Accounts) SaveProviderAccountAndSync(ctx context.Context, id string, d ProviderAccountDraft) (ProviderAccount, error) {
+	ids, err := a.saveProviderAccountLocal(ctx, id, d, true)
+	if err != nil {
+		return ProviderAccount{}, err
+	}
+	work := newSyncWork(true)
+	work.addProviderBalance(id)
+	if len(ids) > 0 {
+		work.addProviderKeys(id, ids)
+	}
+	a.submitProviderWork(work)
+	return a.ProviderAccount(ctx, id)
+}
+
+// DiscardProviderAccountValidation 清理临时测试的缓存引用；不触碰已保存的配置和余额。
+func (a *Accounts) DiscardProviderAccountValidation(id, validationID string) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	if r, ok := a.rotatedDrafts[id]; ok && r.validationID == validationID {
+		delete(a.rotatedDrafts, id)
+	}
 }

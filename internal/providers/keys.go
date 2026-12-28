@@ -397,6 +397,7 @@ func (s *Store) DeleteKey(ctx context.Context, keyID string) error {
 	if err != nil {
 		return fmt.Errorf("删除上游 Key: %w", err)
 	}
+	delete(s.authIndex, authRow{"provider_key_queries", keyID})
 	return affected(result, errKeyMissing)
 }
 

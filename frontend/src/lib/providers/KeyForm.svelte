@@ -61,10 +61,6 @@
         config: { ...stored.config },
         nameSource: stored.nameSource,
         multiplierSource: stored.multiplierSource,
-        namePath: stored.namePath,
-        groupPath: stored.groupPath,
-        multiplierPath: stored.multiplierPath,
-        keyPath: stored.keyPath,
       };
       syncOpen = stored.nameSource !== "manual" || stored.multiplierSource !== "manual" || !stored.reuseProvider;
     } catch (cause) {
@@ -101,8 +97,14 @@
           ? "名称取上游分组"
           : "名称手动"} · ${queryDraft.multiplierSource === "upstream" ? "倍率自动" : "倍率手动"}`);
 
+  /** 当前 Key 有效连接方式：独立覆盖固定 Sub2API，跟随取默认连接方式。 */
+  const effectiveQueryMode = $derived(queryDraft.reuseProvider ? providerQueryMode : "sub2api");
+  /** 自定义 API 跟随模式下不开放自动倍率。 */
+  const upstreamMultiplierDisabled = $derived(effectiveQueryMode !== "sub2api");
+
   /** 倍率切为自动时展开同步区，确保用户能看到连接和字段来源。 */
   function setMultiplierSource(source: "manual" | "upstream"): void {
+    if (source === "upstream" && upstreamMultiplierDisabled) return;
     queryDraft.multiplierSource = source;
     if (source === "upstream") syncOpen = true;
   }
@@ -176,7 +178,7 @@
           </Field.Field>
           <Field.Field>
             <Field.Label>倍率来源</Field.Label>
-            <div><MultiplierSource value={queryDraft.multiplierSource} label="倍率来源" disabled={busy} onchange={setMultiplierSource}/></div>
+            <div><MultiplierSource value={queryDraft.multiplierSource} label="倍率来源" disabled={busy} disableUpstream={upstreamMultiplierDisabled} onchange={setMultiplierSource}/></div>
           </Field.Field>
           <Field.Field>
             <Field.Label for="key-priority">优先级</Field.Label>

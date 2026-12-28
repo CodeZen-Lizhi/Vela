@@ -57,6 +57,7 @@ func openLocalProvider(t *testing.T, dir string) (*Store, *Accounts, func()) {
 		t.Fatal(err)
 	}
 	return s, a, func() {
+		a.Close()
 		if err := db.Close(); err != nil {
 			t.Error(err)
 		}
@@ -74,10 +75,21 @@ func TestLocalDocumentsCombinedAccountLifecycle(t *testing.T) {
 			return
 		}
 		requests.Add(1)
-		if r.URL.Path == "/v1/usage" {
-			fmt.Fprint(w, `{"remaining":7,"unit":"CNY"}`)
-		} else {
-			fmt.Fprint(w, `{"effective_rate_multiplier":2}`)
+		switch r.URL.Path {
+		case "/api/v1/auth/refresh":
+			fmt.Fprint(w, `{"data":{"access_token":"{{TOKEN_tknrjcl6sm37dki2}}"}}`)
+		case "/api/v1/auth/me":
+			fmt.Fprint(w, `{"data":{"balance":7,"points":0}}`)
+		case "/api/v1/subscriptions/summary":
+			fmt.Fprint(w, `{"data":{"subscriptions":[]}}`)
+		case "/api/v1/keys":
+			fmt.Fprint(w, `{"data":{"total":1,"items":[{"key":"sk-wanted-full-secret","name":"local-key","group_id":1}]}}`)
+		case "/api/v1/groups/rates":
+			fmt.Fprint(w, `{"data":{"1":2}}`)
+		case "/api/v1/groups/available":
+			fmt.Fprint(w, `{"data":[{"id":1,"name":"g"}]}`)
+		default:
+			w.WriteHeader(404)
 		}
 	}))
 	defer proxy.Close()
@@ -91,16 +103,17 @@ func TestLocalDocumentsCombinedAccountLifecycle(t *testing.T) {
 	if err != nil || p.Request.Proxy.Mode != ProxyGlobal {
 		t.Fatal("加密供应商创建失败", err)
 	}
-	account, err := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "fixture-local-account"}})
+	account, err := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: "http://upstream.test", RefreshToken: "{{TOKEN_zw5f2ltkgjylclpr}}"}})
 	if err != nil || account.Balance.Status.State != "success" {
 		t.Fatal("整文档加密下余额查询失败", err, account.Balance.Status, requests.Load())
 	}
-	kd := keyDraft("local-key", "fixture-local-call-key", 1)
+	kd := keyDraft("local-key", "sk-wanted-full-secret", 1)
 	q := ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "manual", MultiplierSource: "upstream"}
 	query, err := a.SaveKey(ctx, p.ID, "", kd, q)
-	if err != nil || query.MultiplierStatus.State != "success" {
+	if err != nil {
 		t.Fatal("组合新增失败", err)
 	}
+	query = waitForKeyQuery(t, a, query.KeyID, func(q ProviderKeyQuery) bool { return q.MultiplierStatus.State == "success" })
 	keys, err := s.Keys(ctx, p.ID)
 	if err != nil || len(keys) != 1 || keys[0].Multiplier == nil || *keys[0].Multiplier != 2 {
 		t.Fatal("查询倍率未保存", err)
@@ -167,7 +180,7 @@ func TestLocalDocumentsCombinedAccountLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertProxyPrivate(t, disk)
-	for _, secret := range []string{"fixture-local-account", "fixture-local-call-key"} {
+	for _, secret := range []string{"fixture-local-account", "sk-wanted-full-secret"} {
 		if strings.Contains(string(disk), secret) {
 			t.Fatal("凭据明文落库")
 		}

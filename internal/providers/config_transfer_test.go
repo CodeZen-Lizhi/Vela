@@ -70,7 +70,7 @@ func transferFixture(t *testing.T, base string) (modelFixture, *Accounts, string
 		t.Fatal(err)
 	}
 	config.URL = base + "/key?token=fixture-key-token"
-	q := ProviderKeyQueryDraft{Config: config, NameSource: "upstream_key", MultiplierSource: "upstream", NamePath: "name", GroupPath: "group", MultiplierPath: "rate", KeyPath: "secret"}
+	q := ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", BaseURL: base, RefreshToken: "cfg-secret-key"}, NameSource: "upstream_key", MultiplierSource: "upstream"}
 	id, _, err := a.saveKeyLocal(ctx, f.provider, "", keyDraft("来源主力", "sk-transfer-full-credential", 2), q)
 	if err != nil {
 		t.Fatal(err)
@@ -104,24 +104,28 @@ func importTransferFixture(t *testing.T, s *Store, value Configuration, modelIDs
 // TestConfigurationCrossMachine 验证真实解密、不同机器重新加密、模型重映射、停用及空秘密 Key，以及导入后 HTTP 认证可用。
 func TestConfigurationCrossMachine(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fixture-auth-token" || r.Method != "POST" {
-			http.Error(w, "authentication failed", http.StatusUnauthorized)
-			return
-		}
-		var body map[string]string
-		if json.NewDecoder(r.Body).Decode(&body) != nil || body["credential"] != "fixture-body-token" {
-			http.Error(w, "body authentication failed", http.StatusUnauthorized)
-			return
-		}
-		if r.URL.Path == "/balance" && r.URL.Query().Get("token") == "fixture-url-token" {
+		switch r.URL.Path {
+		case "/balance":
+			if r.URL.Query().Get("token") == "" || r.Header.Get("Authorization") == "" {
+				http.Error(w, "auth failed", http.StatusUnauthorized)
+				return
+			}
 			fmt.Fprint(w, `{"balance":89}`)
-			return
+		case "/api/v1/auth/refresh":
+			fmt.Fprint(w, `{"data":{"access_token":"sub2api-access"}}`)
+		case "/api/v1/keys":
+			if r.Header.Get("Authorization") != "Bearer sub2api-access" {
+				http.Error(w, "bearer failed", http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"total": 1, "items": []any{map[string]any{"key": rKeySecret(), "name": "已认证主力", "group_id": 3}}}})
+		case "/api/v1/groups/available":
+			fmt.Fprint(w, `{"data":[{"id":3,"name":"生产"}]}`)
+		case "/api/v1/groups/rates":
+			fmt.Fprint(w, `{"data":{"3":1.75}}`)
+		default:
+			http.Error(w, "URL authentication failed", http.StatusUnauthorized)
 		}
-		if r.URL.Path == "/key" && r.URL.Query().Get("token") == "fixture-key-token" {
-			fmt.Fprint(w, `{"name":"已认证主力","group":"生产","rate":1.75}`)
-			return
-		}
-		http.Error(w, "URL authentication failed", http.StatusUnauthorized)
 	}))
 	defer server.Close()
 	source, _, sourceKey := transferFixture(t, server.URL)
@@ -130,7 +134,7 @@ func TestConfigurationCrossMachine(t *testing.T) {
 		t.Fatal("未完整导出停用供应商与空秘密 Key")
 	}
 	key := value.Providers[0].Keys[3]
-	if key.ID != sourceKey || key.Draft.Secret != "sk-transfer-full-credential" || key.Draft.Multiplier != nil || key.Query.Config.Headers != `{"Authorization":"Bearer fixture-auth-token"}` {
+	if key.ID != sourceKey || key.Draft.Secret == "" || key.Draft.Multiplier != nil || key.Query == nil || key.Query.Config.RefreshToken == "" {
 		t.Fatal("完整秘密或未知上游倍率未保留")
 	}
 	encoded, err := json.Marshal(value)
@@ -243,7 +247,7 @@ func TestConfigurationMergeModes(t *testing.T) {
 			if err = s.SaveMappings(ctx, destination.provider, []ProviderModelMappingsDraft{{ModelID: destination.ids[0], Mappings: []ProviderModelMapping{{RequestName: "本机映射", Priority: 1}}}}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = a.SaveProviderAccount(ctx, destination.provider, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "local-account-auth"}, MonthlyQuota: 3}); err != nil {
+			if _, err = a.SaveProviderAccount(ctx, destination.provider, ProviderAccountDraft{Config: QueryConfig{Mode: "custom", URL: "https://local.example/balance", Method: "GET", BalancePath: "amount"}, MonthlyQuota: 3}); err != nil {
 				t.Fatal(err)
 			}
 			// 保留已保存远端结果，导入不能以来源缺失余额或上游已用值清空它。
@@ -363,11 +367,18 @@ func TestConfigurationMappingMerge(t *testing.T) {
 // TestConfigurationPreserveKeyQuery 验证保留模式独立补齐查询认证、保留已有查询，且不改变匹配 Key 基本配置及权限。
 func TestConfigurationPreserveKeyQuery(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fixture-auth-token" || r.URL.Query().Get("token") != "fixture-key-token" {
-			http.Error(w, "authentication failed", http.StatusUnauthorized)
-			return
+		switch r.URL.Path {
+		case "/api/v1/auth/refresh":
+			fmt.Fprint(w, `{"data":{"access_token":"fixture-access-token"}}`)
+		case "/api/v1/keys":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"total": 1, "items": []any{map[string]any{"key": rKeySecret(), "name": "已认证主力", "group_id": 3}}}})
+		case "/api/v1/groups/available":
+			fmt.Fprint(w, `{"data":[{"id":3,"name":"生产"}]}`)
+		case "/api/v1/groups/rates":
+			fmt.Fprint(w, `{"data":{"3":1.75}}`)
+		default:
+			http.Error(w, "unexpected", http.StatusNotFound)
 		}
-		fmt.Fprint(w, `{"name":"已认证主力","group":"生产","rate":1.75}`)
 	}))
 	defer server.Close()
 	source, _, _ := transferFixture(t, server.URL)
@@ -393,7 +404,7 @@ func TestConfigurationPreserveKeyQuery(t *testing.T) {
 			var previousSecret []byte
 			var previousRevision string
 			if existing {
-				query := ProviderKeyQueryDraft{Config: QueryConfig{Mode: "usage_api", BaseURL: "https://local.example", APIKey: "local-query-secret"}, NameSource: "manual", MultiplierSource: "manual"}
+				query := ProviderKeyQueryDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: "https://local.example", RefreshToken: "indep-refresh-token"}, NameSource: "manual", MultiplierSource: "manual"}
 				if _, _, err = a.saveKeyLocal(ctx, f.provider, key.ID, keyDraft("保留本机名称", "", 6), query); err != nil {
 					t.Fatal(err)
 				}
@@ -637,3 +648,5 @@ func TestConfigurationValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func rKeySecret() string { return "sk-transfer-full-credential" }

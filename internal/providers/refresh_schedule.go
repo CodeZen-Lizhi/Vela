@@ -10,27 +10,22 @@ import (
 // silentRefreshKey 将后台查询的失败反馈与主动查询隔离，只在当前批次上下文生效。
 type silentRefreshKey struct{}
 
-// isSilentRefresh 判断是否保留旧的可见状态而不生成失败提示。
-func isSilentRefresh(ctx context.Context) bool {
-	value, _ := ctx.Value(silentRefreshKey{}).(bool)
-	return value
-}
-
-// refreshFailure 后台失败保留原状态；主动查询记录可展示的本次失败原因。
-func refreshFailure(ctx context.Context, previous QueryStatus, err error) QueryStatus {
-	if isSilentRefresh(ctx) {
-		return previous
+// isSilentRefresh 区分共享任务中用户主动请求的余额或指定 Key，其他后台范围保持静默。
+func isSilentRefresh(ctx context.Context, keyID ...string) bool {
+	silent, _ := ctx.Value(silentRefreshKey{}).(func(string) bool)
+	if silent == nil {
+		return false
 	}
-	return failedStatus(previous, err)
+	if len(keyID) == 0 {
+		return silent("")
+	}
+	return silent(keyID[0])
 }
 
-// RefreshBackground 静默查询所选范围，复用批次串行和配置世代校验；单项失败不阻断其他对象。
+// RefreshBackground 静默查询所选范围，单项失败不阻断其他对象，失败不更新前台可见状态。
 func (a *Accounts) RefreshBackground(ctx context.Context, balance, keys bool) error {
-	_, err := a.refreshAccounts(context.WithValue(ctx, silentRefreshKey{}, true), "", balance, keys)
-	if ctx.Err() == nil && a.OnBackgroundRefresh != nil {
-		a.OnBackgroundRefresh()
-	}
-	return err
+	a.syncNow(ctx, "", balance, keys, false)
+	return ctx.Err()
 }
 
 // Run 分别按余额和 Key 的分钟周期查询；设置每秒重读，查询失败不停止后续周期。

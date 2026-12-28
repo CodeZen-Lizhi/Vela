@@ -34,7 +34,7 @@ var windowVisible = mygo.NewEvent[bool]("window:visible")
 var localRefreshCompleted = mygo.NewEvent[string]("local:refresh-completed")
 
 // providerAccountsRefreshed 通知后台账户查询已结束，页面重读落库后的余额和倍率。
-var providerAccountsRefreshed = mygo.NewEvent[bool]("provider:accounts-refreshed")
+var providerAccountsRefreshed = mygo.NewEvent[providers.ProviderRefreshNotice]("provider:accounts-refreshed")
 
 // providerKeyHealthChanged 通知页面重读指定 Key 的运行状态。
 var providerKeyHealthChanged = mygo.NewEvent[string]("provider:key-health-changed")
@@ -220,10 +220,17 @@ func startApplication(dataDir string, isolated bool) error {
 		return fmt.Errorf("初始化账户查询: %w", err)
 	}
 	accounts.OnBackgroundRefresh = func() {
-		if err := providerAccountsRefreshed.Broadcast(true); err != nil {
+		if err := providerAccountsRefreshed.Broadcast(providers.ProviderRefreshNotice{}); err != nil {
 			log.Printf("推送账户查询完成事件失败: %v", err)
 		}
 	}
+	accounts.OnSyncNotice = func(n providers.ProviderRefreshNotice) {
+		n.Manual = true
+		if err := providerAccountsRefreshed.Broadcast(n); err != nil {
+			log.Printf("推送账户同步结果失败: %v", err)
+		}
+	}
+	defer accounts.Close()
 	queryContext, stopQueries := context.WithCancel(context.Background())
 	// 定时和窗口恢复查询都须在关闭共用数据库前退出。
 	var queryWork sync.WaitGroup

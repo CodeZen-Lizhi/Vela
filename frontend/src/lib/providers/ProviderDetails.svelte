@@ -65,8 +65,8 @@
       const [nextKeys,nextModels]=await Promise.all([VelaService.providerKeys(provider.id),VelaService.providerModels(provider.id)]);
       keys=nextKeys;models=nextModels;
       await loadTestResults();
-      const [entries,queryEntries]=await Promise.all([Promise.all(keys.filter((key)=>!key.allModels).map(async(key)=>[key.id,await VelaService.providerKeyModelPermissions(key.id)] as const)),Promise.all(keys.map(async(key)=>[key.id,await VelaService.providerKeyQuery(key.id)] as const))]);
-      permissions=Object.fromEntries(entries);queries=Object.fromEntries(queryEntries);
+      const batch=await VelaService.providerKeyDetailsBatch(provider.id);
+      permissions=batch.permissions??{};queries=batch.queries??{};
     }
     catch(cause){error=cause instanceof Error?cause.message:String(cause);}finally{loading=false;}
   }
@@ -116,7 +116,7 @@
     try {
       const result=await VelaService.saveProviderKey(provider.id,selected?.id??"",draft,queryDraft);
       editorOpen=false;await updated();
-      if(result.nameStatus.state==="failed"||result.multiplierStatus.state==="failed")notify("Key 已保存，部分上游信息查询失败，可刷新重试");else notify("Key 已保存");
+      notify(result.nameSource!=="manual"||result.multiplierSource==="upstream"?"Key 已保存，上游信息正在后台同步":"Key 已保存");
     }catch(cause){keyEditorError=cause instanceof Error?cause.message:String(cause);}
     finally{busy=false;}
   }
@@ -146,12 +146,18 @@
     try{await VelaService.setProviderKeyMultiplier(key.id,value);await updated();notify("手动倍率已更新");}finally{busy=false;}
   }
   /** 以最新查询配置只改当前 Key 的倍率来源，保留连接、凭据、名称来源与字段路径。 */
+  /** 判断指定 Key 是否允许自动倍率：独立 Sub2API 覆盖始终允许，跟随默认需默认连接为 Sub2API。 */
+  function keyAllowsUpstream(keyID:string):boolean{
+    const q=queries[keyID];
+    if(!q)return providerQueryMode==="sub2api";
+    return q.reuseProvider?providerQueryMode==="sub2api":q.config.mode==="sub2api";
+  }
   async function setMultiplierSource(key:ProviderKey,source:"manual"|"upstream"):Promise<void>{
-    if(busy)return;
+    if(busy||(source==="upstream"&&!keyAllowsUpstream(key.id)))return;
     busy=true;
     try{
-      const stored=await VelaService.providerKeyQuery(key.id);
-      const result=await VelaService.saveProviderKeyQuery(key.id,{reuseProvider:stored.reuseProvider,config:queryConfigDraft(stored.config),nameSource:stored.nameSource,multiplierSource:source,namePath:stored.namePath,groupPath:stored.groupPath,multiplierPath:stored.multiplierPath,keyPath:stored.keyPath});
+      const stored=queries[key.id]??await VelaService.providerKeyQuery(key.id);
+      const result=await VelaService.saveProviderKeyQuery(key.id,{reuseProvider:stored.reuseProvider,config:queryConfigDraft(stored.config),nameSource:stored.nameSource,multiplierSource:source});
       queries[key.id]=result;
       await updated();
       notify(source==="manual"?"已切换为手动，保留当前倍率":result.multiplierStatus.state==="failed"?"已切换为自动，上游查询失败，保留当前倍率":"已切换为自动倍率");
@@ -177,7 +183,7 @@
     <div class="provider-surface"><Table.Root class="provider-table provider-key-table"><colgroup><col style="width:21%"/><col style="width:11%"/><col style="width:18%"/><col style="width:11%"/><col style="width:12%"/><col style="width:27%"/></colgroup><Table.Header><Table.Row><Table.Head>Key</Table.Head><Table.Head data-align="control">倍率</Table.Head><Table.Head data-align="control">倍率来源</Table.Head><Table.Head data-align="control">模型权限</Table.Head><Table.Head data-align="control">健康度</Table.Head><Table.Head data-align="control">操作</Table.Head></Table.Row></Table.Header><Table.Body>{#each filtered as key(key.id)}{@const queryState=queries[key.id]}{@const modelPermission=permissions[key.id]}{@const tone=healthTone(key.healthScore)}{@const healthLabel=tone==="normal"?"正常":tone==="degraded"?"警示":"异常"}{@const detail=healthDetail(key)}<Table.Row data-disabled={!key.enabled}>
       <Table.Cell class="provider-main" data-label="Key"><div class="provider-key-identity"><Hint text={key.name}>{#snippet children(props)}<span {...props}>{key.name}</span>{/snippet}</Hint>{#if key.hasSecret}<Button onclick={()=>copy(key)} size="icon-xs" variant="ghost"  aria-label={`复制 ${key.name} 完整密钥`} ><Copy/></Button>{/if}</div><code class="mt-1 block text-[11px] text-muted-foreground">{key.secretMask||"未设置"}</code></Table.Cell>
       <Table.Cell data-label="倍率" data-align="control"><InlineMultiplier value={key.multiplier} editable={queryState?.multiplierSource==="manual"} disabled={busy} label={key.name} onsave={(value)=>saveMultiplier(key,value)}/><small class="provider-multiplier-error" aria-hidden="true"></small></Table.Cell>
-      <Table.Cell data-label="倍率来源" data-align="control"><div class="flex min-h-8 items-center justify-center">{#if queryState}<MultiplierSource value={queryState.multiplierSource} label={`${key.name} 倍率来源`} disabled={busy} onchange={(source)=>setMultiplierSource(key,source)}/>{:else}<span class="text-[10px] text-muted-foreground">来源未读取</span>{/if}</div><small  class="provider-multiplier-error" >{#if queryState?.multiplierSource==="upstream"&&queryState.multiplierStatus.state==="failed"}同步失败 · 保留当前值{/if}</small></Table.Cell>
+      <Table.Cell data-label="倍率来源" data-align="control"><div class="flex min-h-8 items-center justify-center">{#if queryState}<MultiplierSource value={queryState.multiplierSource} label={`${key.name} 倍率来源`} disabled={busy} disableUpstream={!keyAllowsUpstream(key.id)} onchange={(source)=>setMultiplierSource(key,source)}/>{:else}<span class="text-[10px] text-muted-foreground">来源未读取</span>{/if}</div><small  class="provider-multiplier-error" >{#if queryState?.multiplierSource==="upstream"&&queryState.multiplierStatus.state==="failed"}同步失败 · 保留当前值{/if}</small></Table.Cell>
       <Table.Cell data-label="模型权限" data-align="control">{key.allModels?models.length:modelPermission?models.filter((model)=>modelPermission.modelIds.includes(model.modelId)).length:"—"}/{models.length}</Table.Cell>
       <Table.Cell data-label="健康度" data-align="control" data-health={tone}><Progress value={key.healthScore} max={10} class="provider-health-bar" aria-label={`${key.name} 健康度${healthLabel}，${Number(key.healthScore.toFixed(1))}/10${detail?`，${detail}`:""}`} /><small class="provider-health-value block text-[10px] text-muted-foreground">{Number(key.healthScore.toFixed(1))}/10</small><small class="provider-health-state">{detail}</small></Table.Cell>
       <Table.Cell data-label="操作" data-align="control"><div class="provider-actions provider-key-actions"><Button onclick={()=>resetHealth(key)} disabled={busy||key.healthScore>=10} size="row-action" variant="ghost" aria-label={`恢复 ${key.name} 健康度`}><RotateCcw/></Button><Button onclick={()=>permissionKey=key} size="row-action" variant="ghost"  aria-label={`${key.name} 模型权限`} ><ShieldCheck/></Button><Button onclick={()=>{selected=key;keyEditorError="";editorOpen=true;}} size="row-action" variant="ghost"  aria-label={`编辑 Key ${key.name}`} ><Pencil/></Button><Switch checked={key.enabled} disabled={busy} aria-label={`${key.enabled?"停用":"启用"} Key ${key.name}`} onCheckedChange={(value)=>setEnabled(key,value)}/><Button onclick={()=>{deleting=key;error="";}} size="row-action" variant="ghost"  aria-label={`删除 Key ${key.name}`} ><Trash2/></Button></div></Table.Cell>

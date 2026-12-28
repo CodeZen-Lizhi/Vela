@@ -738,40 +738,42 @@ export interface Provider {
   request: RequestPolicy;
 }
 
-/** ProviderAccount 是余额连接与已保存的查询结果，不包含任何明文凭据。 */
+/** ProviderAccount 是默认查询连接与已保存的余额结果，不包含任何明文凭据。 */
 export interface ProviderAccount {
   /** ProviderID 为所属供应商，Config 为脱敏连接。 */
   providerId: string;
   config: QueryConfig;
-  /** MonthlyQuota 是本地月配额美元金额，0 不限；Checkin 仅 New API 余额查询使用。 */
+  /** MonthlyQuota、Checkin 为旧兼容字段，界面不编辑。 */
   monthlyQuota: number;
   checkin: boolean;
   /** Balance 为最近结果，失败保留旧值。 */
   balance: AccountBalance;
 }
 
-/** ProviderAccountDraft 只允许修改账户配置，不接收客户端余额结果。 */
+/** ProviderAccountDraft 只允许修改账户连接配置，不接收客户端余额结果。 */
 export interface ProviderAccountDraft {
-  /** ValidationID 引用当前草稿的临时结果；仅成功验证可应用余额，空时只保存配置。 */
-  validationId: string;
   /** Config、MonthlyQuota、Checkin 与 ProviderAccount 同名字段含义一致。 */
   config: QueryConfig;
   monthlyQuota: number;
   checkin: boolean;
+  /** ValidationID 仅为旧客户端兼容保留；保存不再采用临时验证余额。 */
+  validationId: string;
 }
 
-/** ProviderAccountRefresh 汇总本次主动查询之后的本地状态，单项失败通过各自 Status 返回。 */
+/** ProviderAccountRefresh 汇总同步完成后的本地状态。 */
 export interface ProviderAccountRefresh {
-  /** Accounts 与 Keys 仅包含本次指定范围的对象。 */
+  /** Accounts 与 Keys 仅包含本次指定范围的本地最新状态。 */
   accounts: ProviderAccount[];
   keys: ProviderKeyQuery[];
+  /** Failures 汇总本次主动查询中的失败项，单项失败不影响其他项完成。 */
+  failures: ProviderSyncFailure[];
 }
 
-/** ProviderAccountValidation 只返回余额验证结果及不透明引用，不向页面回传认证信息。 */
+/** ProviderAccountValidation 只返回测试余额的临时结果；不写入正式余额。 */
 export interface ProviderAccountValidation {
-  /** ID 为临时查询引用；仅成功结果可应用余额，保存、取消或再次验证后失效。 */
+  /** ID 为临时查询引用；只用于界面识别本轮结果，保存不采用该结果。 */
   id: string;
-  /** Balance 为本次草稿查询结果，不代表已写入正式账户。 */
+  /** Balance 为本次草稿临时查询结果，不代表已写入正式账户。 */
   balance: AccountBalance;
 }
 
@@ -876,6 +878,14 @@ export interface ProviderKey {
   recoverAt: string;
 }
 
+/** ProviderKeyDetailsBatch 是一次读取供应商详情页所需的全部 Key 来源与权限，避免逐 Key 发起 RPC。 */
+export interface ProviderKeyDetailsBatch {
+  /** Queries 以 KeyID 为键的查询来源与同步状态。 */
+  queries: Record<string, ProviderKeyQuery>;
+  /** Permissions 以 KeyID 为键的模型权限。 */
+  permissions: Record<string, ProviderModelPermissions>;
+}
+
 /** ProviderKeyDraft 是新增或编辑上游 Key 时可以提交的字段；启停和模型权限通过单独的操作修改。 */
 export interface ProviderKeyDraft {
   /** Name 名称，去掉首尾空格后为 1～100 个字符。 */
@@ -905,18 +915,18 @@ export type ProviderKeyHealthState = "normal" | "degraded" | "abnormal" | "coold
 
 /** ProviderKeyQuery 保存每把 Key 的连接选择、独立来源和同步状态。 */
 export interface ProviderKeyQuery {
-  /** KeyID 为本地 Key；ReuseProvider 默认 true，false 使用独立 Config。 */
+  /** KeyID 为本地 Key；ReuseProvider 默认 true 表示跟随供应商默认连接，false 使用独立 Sub2API Config。 */
   keyId: string;
   reuseProvider: boolean;
   config: QueryConfig;
   /** NameSource 为 manual、upstream_key、upstream_group；MultiplierSource 为 manual、upstream。 */
   nameSource: string;
   multiplierSource: string;
-  /** NamePath、GroupPath、MultiplierPath、KeyPath 为自定义对象点路径；复用时 KeyPath 必须精确匹配完整密钥。 */
-  namePath: string;
-  groupPath: string;
-  multiplierPath: string;
-  keyPath: string;
+  /** 以下路径字段仅为旧 JSON 文档兼容保留，现行规则不使用自定义 Key 路径。 */
+  namePath?: string;
+  groupPath?: string;
+  multiplierPath?: string;
+  keyPath?: string;
   /** GroupName 为只读上游分组，NameStatus 与 MultiplierStatus 独立记录字段状态。 */
   groupName: string;
   nameStatus: QueryStatus;
@@ -925,15 +935,12 @@ export interface ProviderKeyQuery {
 
 /** ProviderKeyQueryDraft 为可保存的 Key 查询配置，不允许伪造同步结果。 */
 export interface ProviderKeyQueryDraft {
-  /** ReuseProvider、Config、来源与路径对应 ProviderKeyQuery；调用方须明确提交复用选择。 */
+  /** ReuseProvider 表示跟随供应商默认连接；false 时 Config 必须为 Sub2API。 */
   reuseProvider: boolean;
   config: QueryConfig;
+  /** NameSource、MultiplierSource 分别指定名称和倍率来源。 */
   nameSource: string;
   multiplierSource: string;
-  namePath: string;
-  groupPath: string;
-  multiplierPath: string;
-  keyPath: string;
 }
 
 /** ProviderModel 是已关联统一模型及其供应商侧配置；ModelID 指本地稳定身份，ModelName 才是真实默认请求名。 */
@@ -994,6 +1001,14 @@ export interface ProviderOverview {
   health: ProviderHealth;
 }
 
+/** ProviderRefreshNotice 在后台同步完成后广播，通知页面批量重读本地快照。 */
+export interface ProviderRefreshNotice {
+  /** Manual 表示本轮由用户主动操作触发（非静默定时/恢复任务），可展示汇总反馈。 */
+  manual: boolean;
+  /** Report 汇总本轮同步结果。 */
+  report: ProviderSyncReport;
+}
+
 /** ProviderSnapshot 是供应商页一次读取的内容。 */
 export interface ProviderSnapshot {
   /** NextCooldownEnd 是可能影响首选 Key 的最近冷却截止时刻；零值表示无需到期重读。 */
@@ -1002,6 +1017,23 @@ export interface ProviderSnapshot {
   providers: ProviderOverview[];
   /** Defaults 表单使用的默认值。 */
   defaults: ProviderDefaults;
+}
+
+/** ProviderSyncFailure 描述一次主动同步中某项失败，不包含凭据。 */
+export interface ProviderSyncFailure {
+  /** ProviderID 与 KeyID 定位失败对象；KeyID 为空表示供应商余额。 */
+  providerId: string;
+  keyId?: string;
+  label: string;
+  error: string;
+}
+
+/** ProviderSyncReport 汇总一轮同步的成功与失败统计。 */
+export interface ProviderSyncReport {
+  /** Updated 为本次成功写入的字段项数（余额、名称、倍率分别计数）。 */
+  updated: number;
+  /** Failures 为本次主动同步产生的失败明细；后台静默失败不在此列表产生前台提示。 */
+  failures: ProviderSyncFailure[];
 }
 
 /** Proxy 是全局目录网络设置；关闭时直连，开启时使用指定 HTTP/SOCKS 地址。 */
@@ -1043,19 +1075,20 @@ export interface Query {
   size: number;
 }
 
-/** QueryConfig 定义账户连接；秘密字段读取只返回 ***，保存空串或 *** 均保留原值。 */
+/** QueryConfig 定义默认或独立查询连接；秘密字段读取只返回 ***，保存空串或 *** 均保留原值。 */
 export interface QueryConfig {
-  /** Mode 接入方式：sub2api、newapi、usage_api、custom；空表示未配置。 */
+  /** Mode 接入方式：sub2api 或 custom；空表示未配置。自定义 API 仅用于查询余额。 */
   mode: string;
   /** BaseURL 内置站点地址；空时保存供应商地址。 */
   baseUrl: string;
-  /** RefreshToken、AccessToken、APIKey 为加密认证信息，读取只返回掩码。 */
+  /** RefreshToken 为 Sub2API 续期凭据，读取只返回掩码。 */
   refreshToken: string;
+  /** AccessToken、APIKey 为已移除旧接入方式遗留字段，仅作结构兼容保留。 */
   accessToken: string;
   apiKey: string;
-  /** UserID 为 New API 用户标识。 */
+  /** UserID 为已移除旧接入方式遗留字段。 */
   userId: string;
-  /** QuotaDivisor 为 New API 正数额度除数，0 使用 500000。 */
+  /** QuotaDivisor 为已移除旧接入方式遗留字段。 */
   quotaDivisor: number;
   /** Method、URL 是自定义 GET/POST 请求；URL 查询参数读取时逐值掩码，留空/掩码保留。 */
   method: string;
@@ -1686,6 +1719,10 @@ export const VelaService = {
   providerDashboard(): Promise<ProviderDashboard> {
     return call("VelaService.ProviderDashboard");
   },
+  /** ProviderKeyDetailsBatch 一次读取指定供应商全部 Key 的来源、状态与模型权限。 */
+  providerKeyDetailsBatch(providerID: string): Promise<ProviderKeyDetailsBatch> {
+    return call("VelaService.ProviderKeyDetailsBatch", providerID);
+  },
   /** ProviderKeyModelPermissions 读取 Key 的全部或指定权限，明确区分指定零个。 */
   providerKeyModelPermissions(keyID: string): Promise<ProviderModelPermissions> {
     return call("VelaService.ProviderKeyModelPermissions", keyID);
@@ -1729,10 +1766,6 @@ export const VelaService = {
   /** RefreshProviderKey 用于创建或替换调用密钥后只同步受影响 Key。 */
   refreshProviderKey(keyID: string): Promise<ProviderKeyQuery> {
     return call("VelaService.RefreshProviderKey", keyID);
-  },
-  /** RefreshReusedProviderKeys 在验证并保存后独立同步复用账户连接的 Key，不重复查询余额。 */
-  refreshReusedProviderKeys(providerID: string): Promise<void> {
-    return call("VelaService.RefreshReusedProviderKeys", providerID);
   },
   /** RequestKeyTotals 读取清理后仍保留的 Key 消耗归属，并通过凭据模块解析当前名称。 */
   requestKeyTotals(q: Query): Promise<KeyAggregate[]> {
@@ -1810,9 +1843,13 @@ export const VelaService = {
   savePrivacy(c: Config): Promise<void> {
     return call("VelaService.SavePrivacy", c);
   },
-  /** SaveProviderAccount 只保存账户；可采用当前草稿已验证的余额，不触发上游查询。 */
+  /** SaveProviderAccount 只本地保存账户配置，不触发上游查询。 */
   saveProviderAccount(providerID: string, draft: ProviderAccountDraft): Promise<ProviderAccount> {
     return call("VelaService.SaveProviderAccount", providerID, draft);
+  },
+  /** SaveProviderAccountAndSync 保存账户配置成功后立即后台同步余额与受影响自动 Key 字段。 */
+  saveProviderAccountAndSync(providerID: string, draft: ProviderAccountDraft): Promise<ProviderAccount> {
+    return call("VelaService.SaveProviderAccountAndSync", providerID, draft);
   },
   /** SaveProviderKey 原子保存 Key 与查询配置；keyID 为空创建，提交后的上游失败通过返回状态提示。 */
   saveProviderKey(providerID: string, keyID: string, draft: ProviderKeyDraft, query: ProviderKeyQueryDraft): Promise<ProviderKeyQuery> {
@@ -1933,7 +1970,7 @@ export const events = {
   /** localRefreshCompleted 通知已发布的总览后台结果。 */
   localRefreshCompleted: event<string>("local:refresh-completed"),
   /** providerAccountsRefreshed 通知后台账户查询已结束，页面重读落库后的余额和倍率。 */
-  providerAccountsRefreshed: event<boolean>("provider:accounts-refreshed"),
+  providerAccountsRefreshed: event<ProviderRefreshNotice>("provider:accounts-refreshed"),
   /** providerKeyHealthChanged 通知页面重读指定 Key 的运行状态。 */
   providerKeyHealthChanged: event<string>("provider:key-health-changed"),
   /** verificationProgress 将合并后的检测样本进度推送给已打开页面。 */

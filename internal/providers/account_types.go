@@ -2,19 +2,20 @@ package providers
 
 import "time"
 
-// QueryConfig 定义账户连接；秘密字段读取只返回 ***，保存空串或 *** 均保留原值。
+// QueryConfig 定义默认或独立查询连接；秘密字段读取只返回 ***，保存空串或 *** 均保留原值。
 type QueryConfig struct {
-	// Mode 接入方式：sub2api、newapi、usage_api、custom；空表示未配置。
+	// Mode 接入方式：sub2api 或 custom；空表示未配置。自定义 API 仅用于查询余额。
 	Mode string `json:"mode"`
 	// BaseURL 内置站点地址；空时保存供应商地址。
 	BaseURL string `json:"baseUrl"`
-	// RefreshToken、AccessToken、APIKey 为加密认证信息，读取只返回掩码。
+	// RefreshToken 为 Sub2API 续期凭据，读取只返回掩码。
 	RefreshToken string `json:"refreshToken"`
-	AccessToken  string `json:"accessToken"`
-	APIKey       string `json:"apiKey"`
-	// UserID 为 New API 用户标识。
+	// AccessToken、APIKey 为已移除旧接入方式遗留字段，仅作结构兼容保留。
+	AccessToken string `json:"accessToken"`
+	APIKey      string `json:"apiKey"`
+	// UserID 为已移除旧接入方式遗留字段。
 	UserID string `json:"userId"`
-	// QuotaDivisor 为 New API 正数额度除数，0 使用 500000。
+	// QuotaDivisor 为已移除旧接入方式遗留字段。
 	QuotaDivisor float64 `json:"quotaDivisor"`
 	// Method、URL 是自定义 GET/POST 请求；URL 查询参数读取时逐值掩码，留空/掩码保留。
 	Method string `json:"method"`
@@ -52,42 +53,42 @@ type AccountBalance struct {
 	Checkin            QueryStatus `json:"checkin"`
 }
 
-// ProviderAccount 是余额连接与已保存的查询结果，不包含任何明文凭据。
+// ProviderAccount 是默认查询连接与已保存的余额结果，不包含任何明文凭据。
 type ProviderAccount struct {
 	// ProviderID 为所属供应商，Config 为脱敏连接。
 	ProviderID string      `json:"providerId"`
 	Config     QueryConfig `json:"config"`
-	// MonthlyQuota 是本地月配额美元金额，0 不限；Checkin 仅 New API 余额查询使用。
+	// MonthlyQuota、Checkin 为旧兼容字段，界面不编辑。
 	MonthlyQuota float64 `json:"monthlyQuota"`
 	Checkin      bool    `json:"checkin"`
 	// Balance 为最近结果，失败保留旧值。
 	Balance AccountBalance `json:"balance"`
 }
 
-// ProviderAccountDraft 只允许修改账户配置，不接收客户端余额结果。
+// ProviderAccountDraft 只允许修改账户连接配置，不接收客户端余额结果。
 type ProviderAccountDraft struct {
-	// ValidationID 引用当前草稿的临时结果；仅成功验证可应用余额，空时只保存配置。
-	ValidationID string `json:"validationId"`
 	// Config、MonthlyQuota、Checkin 与 ProviderAccount 同名字段含义一致。
 	Config       QueryConfig `json:"config"`
 	MonthlyQuota float64     `json:"monthlyQuota"`
 	Checkin      bool        `json:"checkin"`
+	// ValidationID 仅为旧客户端兼容保留；保存不再采用临时验证余额。
+	ValidationID string `json:"validationId"`
 }
 
 // ProviderKeyQuery 保存每把 Key 的连接选择、独立来源和同步状态。
 type ProviderKeyQuery struct {
-	// KeyID 为本地 Key；ReuseProvider 默认 true，false 使用独立 Config。
+	// KeyID 为本地 Key；ReuseProvider 默认 true 表示跟随供应商默认连接，false 使用独立 Sub2API Config。
 	KeyID         string      `json:"keyId"`
 	ReuseProvider bool        `json:"reuseProvider"`
 	Config        QueryConfig `json:"config"`
 	// NameSource 为 manual、upstream_key、upstream_group；MultiplierSource 为 manual、upstream。
 	NameSource       string `json:"nameSource"`
 	MultiplierSource string `json:"multiplierSource"`
-	// NamePath、GroupPath、MultiplierPath、KeyPath 为自定义对象点路径；复用时 KeyPath 必须精确匹配完整密钥。
-	NamePath       string `json:"namePath"`
-	GroupPath      string `json:"groupPath"`
-	MultiplierPath string `json:"multiplierPath"`
-	KeyPath        string `json:"keyPath"`
+	// 以下路径字段仅为旧 JSON 文档兼容保留，现行规则不使用自定义 Key 路径。
+	NamePath       string `json:"namePath,omitempty"`
+	GroupPath      string `json:"groupPath,omitempty"`
+	MultiplierPath string `json:"multiplierPath,omitempty"`
+	KeyPath        string `json:"keyPath,omitempty"`
 	// GroupName 为只读上游分组，NameStatus 与 MultiplierStatus 独立记录字段状态。
 	GroupName        string      `json:"groupName"`
 	NameStatus       QueryStatus `json:"nameStatus"`
@@ -96,28 +97,52 @@ type ProviderKeyQuery struct {
 
 // ProviderKeyQueryDraft 为可保存的 Key 查询配置，不允许伪造同步结果。
 type ProviderKeyQueryDraft struct {
-	// ReuseProvider、Config、来源与路径对应 ProviderKeyQuery；调用方须明确提交复用选择。
-	ReuseProvider    bool        `json:"reuseProvider"`
-	Config           QueryConfig `json:"config"`
-	NameSource       string      `json:"nameSource"`
-	MultiplierSource string      `json:"multiplierSource"`
-	NamePath         string      `json:"namePath"`
-	GroupPath        string      `json:"groupPath"`
-	MultiplierPath   string      `json:"multiplierPath"`
-	KeyPath          string      `json:"keyPath"`
+	// ReuseProvider 表示跟随供应商默认连接；false 时 Config 必须为 Sub2API。
+	ReuseProvider bool        `json:"reuseProvider"`
+	Config        QueryConfig `json:"config"`
+	// NameSource、MultiplierSource 分别指定名称和倍率来源。
+	NameSource       string `json:"nameSource"`
+	MultiplierSource string `json:"multiplierSource"`
 }
 
-// ProviderAccountRefresh 汇总本次主动查询之后的本地状态，单项失败通过各自 Status 返回。
+// ProviderAccountRefresh 汇总同步完成后的本地状态。
 type ProviderAccountRefresh struct {
-	// Accounts 与 Keys 仅包含本次指定范围的对象。
+	// Accounts 与 Keys 仅包含本次指定范围的本地最新状态。
 	Accounts []ProviderAccount  `json:"accounts"`
 	Keys     []ProviderKeyQuery `json:"keys"`
+	// Failures 汇总本次主动查询中的失败项，单项失败不影响其他项完成。
+	Failures []ProviderSyncFailure `json:"failures"`
 }
 
-// ProviderAccountValidation 只返回余额验证结果及不透明引用，不向页面回传认证信息。
+// ProviderSyncFailure 描述一次主动同步中某项失败，不包含凭据。
+type ProviderSyncFailure struct {
+	// ProviderID 与 KeyID 定位失败对象；KeyID 为空表示供应商余额。
+	ProviderID string `json:"providerId"`
+	KeyID      string `json:"keyId,omitempty"`
+	Label      string `json:"label"`
+	Error      string `json:"error"`
+}
+
+// ProviderSyncReport 汇总一轮同步的成功与失败统计。
+type ProviderSyncReport struct {
+	// Updated 为本次成功写入的字段项数（余额、名称、倍率分别计数）。
+	Updated int `json:"updated"`
+	// Failures 为本次主动同步产生的失败明细；后台静默失败不在此列表产生前台提示。
+	Failures []ProviderSyncFailure `json:"failures"`
+}
+
+// ProviderRefreshNotice 在后台同步完成后广播，通知页面批量重读本地快照。
+type ProviderRefreshNotice struct {
+	// Manual 表示本轮由用户主动操作触发（非静默定时/恢复任务），可展示汇总反馈。
+	Manual bool `json:"manual"`
+	// Report 汇总本轮同步结果。
+	Report ProviderSyncReport `json:"report"`
+}
+
+// ProviderAccountValidation 只返回测试余额的临时结果；不写入正式余额。
 type ProviderAccountValidation struct {
-	// ID 为临时查询引用；仅成功结果可应用余额，保存、取消或再次验证后失效。
+	// ID 为临时查询引用；只用于界面识别本轮结果，保存不采用该结果。
 	ID string `json:"id"`
-	// Balance 为本次草稿查询结果，不代表已写入正式账户。
+	// Balance 为本次草稿临时查询结果，不代表已写入正式账户。
 	Balance AccountBalance `json:"balance"`
 }

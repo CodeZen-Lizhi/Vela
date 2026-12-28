@@ -8,22 +8,19 @@ import (
 	"errors"
 )
 
-// SaveKey 原子保存 Key 基本信息、调用密钥、查询连接与来源；keyID 为空表示创建。
-// 新建上游倍率为未知，编辑上游倍率保留已知值；手动倍率按输入校验。
-// 仅在新建或变更上游查询所依赖的配置时同步当前 Key；查询失败不撤销本地保存。
+// SaveKey 原子保存 Key 基本信息、调用密钥与来源并立即返回；需要上游同步时在后台异步执行，失败不回滚本地保存。
 func (a *Accounts) SaveKey(ctx context.Context, providerID, keyID string, draft ProviderKeyDraft, query ProviderKeyQueryDraft) (ProviderKeyQuery, error) {
 	id, refresh, err := a.saveKeyLocal(ctx, providerID, keyID, draft, query)
 	if err != nil {
 		return ProviderKeyQuery{}, err
 	}
 	if refresh {
-		return a.RefreshProviderKey(ctx, id)
+		a.enqueueProviderSync(providerID, false, false, []string{id}, true)
 	}
 	return a.ProviderKeyQuery(ctx, id)
 }
 
-// saveKeyLocal 在 Store 写锁内校验并原子保存，同时判断本次修改是否需要同步上游。
-// 解密和查重在开启事务前执行，兼容单连接 SQLite。
+// saveKeyLocal 在 Store 写锁内校验并原子保存，同时判断本次修改是否需要后台同步上游。
 func (a *Accounts) saveKeyLocal(ctx context.Context, providerID, keyID string, draft ProviderKeyDraft, query ProviderKeyQueryDraft) (string, bool, error) {
 	a.store.mu.Lock()
 	defer a.store.mu.Unlock()
@@ -50,11 +47,11 @@ func (a *Accounts) saveKeyLocal(ctx context.Context, providerID, keyID string, d
 			return "", false, err
 		}
 	}
-	config, status, queryChanged, err := a.normalizeCombinedQuery(ctx, id, provider.URL, query)
+	config, status, queryChanged, err := a.normalizeCombinedQuery(ctx, id, providerID, provider.URL, query)
 	if err != nil {
 		return "", false, err
 	}
-	// 上游倍率不属于手动输入范围，使用占位值只校验其他基本字段，随后恢复真实值或未知。
+	// 上游倍率不属于手动输入范围，用占位值只校验其他基本字段，随后恢复真实值或未知。
 	if status.MultiplierSource == "upstream" {
 		placeholder := 0.0
 		draft.Multiplier = &placeholder
@@ -63,7 +60,6 @@ func (a *Accounts) saveKeyLocal(ctx context.Context, providerID, keyID string, d
 	if err != nil {
 		return "", false, err
 	}
-
 	if status.MultiplierSource == "upstream" {
 		doc.Multiplier = saved.Multiplier
 	}
@@ -88,6 +84,8 @@ func (a *Accounts) saveKeyLocal(ctx context.Context, providerID, keyID string, d
 	if err != nil {
 		return "", false, err
 	}
+	status.KeyID = id
+	status.Config = QueryConfig{}
 	queryData, err := json.Marshal(status)
 	if err != nil {
 		return "", false, err
@@ -108,7 +106,7 @@ func (a *Accounts) saveKeyLocal(ctx context.Context, providerID, keyID string, d
 	if err != nil {
 		return "", false, err
 	}
-	defer tx.Rollback() // 提交成功后无作用；任何写入失败都同时回滚 Key 与查询配置。
+	defer tx.Rollback()
 	if creating {
 		_, err = tx.ExecContext(ctx, "INSERT INTO provider_keys(id,provider_id,enabled,all_models,secret,document) VALUES(?,?,1,1,?,?)", id, providerID, secretColumn(sealed), string(keyData))
 	} else {
@@ -121,59 +119,60 @@ func (a *Accounts) saveKeyLocal(ctx context.Context, providerID, keyID string, d
 	if err != nil {
 		return "", false, err
 	}
+	// 仅同步输入变化时推进世代，普通编辑保留在途结果的写回资格。
+	changed := creating || queryChanged || secret != "" || doc.Proxy.Mode != saved.Proxy.Mode
 	_, err = tx.ExecContext(ctx, `INSERT INTO provider_key_queries(key_id,secret,document,revision) VALUES(?,?,?,?)
- ON CONFLICT(key_id) DO UPDATE SET secret=excluded.secret,document=excluded.document,revision=excluded.revision`, id, querySealed, string(queryData), rand.Text())
+ ON CONFLICT(key_id) DO UPDATE SET secret=excluded.secret,document=excluded.document,revision=CASE WHEN ? THEN excluded.revision ELSE provider_key_queries.revision END`, id, querySealed, string(queryData), rand.Text(), changed)
 	if err != nil {
 		return "", false, err
 	}
 	if err = tx.Commit(); err != nil {
 		return "", false, err
 	}
+	a.noteAuthConfig("provider_key_queries", id, config)
 	usesUpstream := status.NameSource != "manual" || status.MultiplierSource != "manual"
-	refresh := usesUpstream && (creating || queryChanged || secret != "" || doc.Proxy.Mode != saved.Proxy.Mode)
+	refresh := usesUpstream && changed
 	return id, refresh, nil
 }
 
-// normalizeCombinedQuery 校验并比较归一化后的连接、来源和路径，保留旧查询结果；调用方持有 Store.mu。
-func (a *Accounts) normalizeCombinedQuery(ctx context.Context, id, base string, d ProviderKeyQueryDraft) (QueryConfig, ProviderKeyQuery, bool, error) {
+// normalizeCombinedQuery 校验并比较归一化后的连接、来源，保留旧查询状态。
+func (a *Accounts) normalizeCombinedQuery(ctx context.Context, id, providerID, base string, d ProviderKeyQueryDraft) (QueryConfig, ProviderKeyQuery, bool, error) {
 	old, raw, _, err := a.accountConfig(ctx, "provider_key_queries", id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return QueryConfig{}, ProviderKeyQuery{}, false, err
 	}
-	if d.NameSource == "" {
-		d.NameSource = "manual"
+	previous := keyQueryDefaults(id)
+	if raw != "" {
+		if err = json.Unmarshal([]byte(raw), &previous); err != nil {
+			return QueryConfig{}, ProviderKeyQuery{}, false, err
+		}
 	}
-	if d.MultiplierSource == "" {
-		d.MultiplierSource = "manual"
-	}
-	if d.NameSource != "manual" && d.NameSource != "upstream_key" && d.NameSource != "upstream_group" {
-		return QueryConfig{}, ProviderKeyQuery{}, false, errors.New("无效名称来源")
-	}
-	if d.MultiplierSource != "manual" && d.MultiplierSource != "upstream" {
-		return QueryConfig{}, ProviderKeyQuery{}, false, errors.New("无效倍率来源")
-	}
-	config := QueryConfig{}
+	var config QueryConfig
 	if !d.ReuseProvider {
-		config, err = normalizeQuery(d.Config, old, base, true)
+		oldOwn := QueryConfig{}
+		if !previous.ReuseProvider {
+			oldOwn = old
+		}
+		config, err = normalizeQuery(d.Config, oldOwn, base, true)
 		if err != nil {
 			return QueryConfig{}, ProviderKeyQuery{}, false, err
 		}
-	}
-	status := ProviderKeyQuery{NameStatus: QueryStatus{State: "unknown"}, MultiplierStatus: QueryStatus{State: "unknown"}}
-	if raw != "" {
-		if err = json.Unmarshal([]byte(raw), &status); err != nil {
-			return QueryConfig{}, ProviderKeyQuery{}, false, err
+		if config.Mode != "sub2api" {
+			return QueryConfig{}, ProviderKeyQuery{}, false, errors.New("Key 独立查询连接仅支持 Sub2API")
 		}
 	}
-	previous := status
+	defaultMode := a.defaultProviderMode(ctx, providerID)
+	ownMode := ""
+	if !d.ReuseProvider {
+		ownMode = config.Mode
+	}
+	d, err = normalizeKeyQueryDraft(d, defaultMode, ownMode)
+	if err != nil {
+		return QueryConfig{}, ProviderKeyQuery{}, false, err
+	}
+	status := previous
 	status.KeyID = id
-	status.ReuseProvider = d.ReuseProvider
-	status.Config = QueryConfig{}
-	status.NameSource = d.NameSource
-	status.MultiplierSource = d.MultiplierSource
-	status.NamePath = d.NamePath
-	status.GroupPath = d.GroupPath
-	status.MultiplierPath = d.MultiplierPath
-	status.KeyPath = d.KeyPath
-	return config, status, config != old || status != previous, nil
+	applyQueryDraft(&status, d)
+	return config, status, config != old || status.ReuseProvider != previous.ReuseProvider ||
+		status.NameSource != previous.NameSource || status.MultiplierSource != previous.MultiplierSource, nil
 }

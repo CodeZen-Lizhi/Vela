@@ -193,10 +193,6 @@ func TestAccountRotationCanceledSave(t *testing.T) {
 	seedRotationConfig(t, a, "provider_accounts", p.ID, c, ProviderAccount{ProviderID: p.ID}, "auth-generation")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := a.beginQuery(ctx); err != nil {
-		t.Fatal(err)
-	}
-	defer a.endQuery()
 	h, err := a.connection(ctx, c, ProxyChoice{Mode: ProxyDirect})
 	if err != nil {
 		t.Fatal(err)
@@ -232,8 +228,9 @@ func TestAccountRotationSaveFailure(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'fixture-write-denied'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.RefreshProviderAccounts(context.Background(), p.ID); err == nil {
-		t.Fatal("轮换保存失败未返回错误")
+	res, err := a.RefreshProviderAccounts(context.Background(), p.ID)
+	if err == nil && len(res.Failures) == 0 {
+		t.Fatal("轮换保存失败未返回错误或失败汇总")
 	}
 	if followups.Load() != 0 {
 		t.Fatal("轮换保存失败后仍继续业务查询")

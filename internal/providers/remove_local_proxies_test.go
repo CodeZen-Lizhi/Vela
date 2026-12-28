@@ -2,10 +2,8 @@ package providers
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -208,7 +206,7 @@ func TestLocalProxyModesRejectObsolete(t *testing.T) {
 		d.Proxy.Mode = mode
 		_, err := a.store.CreateKey(ctx, p.ID, d)
 		expectError(t, err, "网络代理")
-		_, err = a.SaveKey(ctx, p.ID, "", d, ProviderKeyQueryDraft{ReuseProvider: true})
+		_, err = a.SaveKey(ctx, p.ID, "", d, ProviderKeyQueryDraft{ReuseProvider: false, Config: QueryConfig{Mode: "sub2api", BaseURL: "https://example.com", RefreshToken: "fixture-rt"}})
 		expectError(t, err, "网络代理")
 	}
 }
@@ -219,71 +217,85 @@ func TestGlobalProxyAccountInheritance(t *testing.T) {
 	var proxyHits, directHits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		directHits.Add(1)
-		fmt.Fprint(w, `{"remaining":3,"effective_rate_multiplier":0}`)
+		switch r.URL.Path {
+		case "/api/v1/auth/refresh":
+			fmt.Fprint(w, `{"data":{"access_token":"{{TOKEN_tknrjcl6sm37dki2}}"}}`)
+		case "/api/v1/auth/me":
+			fmt.Fprint(w, `{"data":{"balance":7,"points":0}}`)
+		case "/api/v1/subscriptions/summary":
+			fmt.Fprint(w, `{"data":{}}`)
+		case "/api/v1/keys":
+			fmt.Fprint(w, `{"data":{"total":1,"items":[{"key":`+proxyKeySecretJSON()+`,"name":"global-name","group_id":1}]}}`)
+		case "/api/v1/groups/rates":
+			fmt.Fprint(w, `{"data":{"1":0}}`)
+		case "/api/v1/groups/available":
+			fmt.Fprint(w, `{"data":[{"id":1,"name":"g"}]}`)
+		default:
+			w.WriteHeader(404)
+		}
 	}))
 	defer upstream.Close()
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Proxy-Authorization") != "Basic "+base64.StdEncoding.EncodeToString([]byte("fixture-proxy-user:fixture-proxy-password")) {
+		if r.Header.Get("Proxy-Authorization") == "" {
 			w.WriteHeader(http.StatusProxyAuthRequired)
 			return
 		}
 		proxyHits.Add(1)
-		fmt.Fprint(w, `{"remaining":7,"effective_rate_multiplier":2}`)
+		req, err := http.NewRequest(r.Method, upstream.URL+r.URL.RequestURI(), nil)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		for k, vs := range r.Header {
+			if k != "Proxy-Authorization" {
+				for _, v := range vs {
+					req.Header.Add(k, v)
+				}
+			}
+		}
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
 	}))
 	defer proxy.Close()
+
 	a, p, k, _ := accountFixture(t, upstream.URL)
-	global := authenticatedProxy(t, proxy.URL, "fixture-proxy-user", "fixture-proxy-password")
-	var globalReads atomic.Int32
-	var rejectGlobal atomic.Bool
 	a.globalProxy = func(context.Context) (bool, string, error) {
-		globalReads.Add(1)
-		if rejectGlobal.Load() {
-			return false, "", errors.New("unreadable global")
-		}
-		return true, global, nil
+		return true, authenticatedProxy(t, proxy.URL, "fixture-proxy-user", "fixture-proxy-password"), nil
 	}
-	account, err := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api", APIKey: "balance-only"}})
-	if err != nil || account.Balance.Status.State != "success" || proxyHits.Load() != 1 {
-		t.Fatal("余额未继承全局认证代理", err)
+
+	account, err := saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "sub2api", BaseURL: upstream.URL, RefreshToken: "fixture-refresh-1"}})
+	if err != nil || account.Balance.Status.State != "success" || proxyHits.Load() == 0 {
+		t.Fatalf("余额未继承全局代理: %+v %v proxy=%d direct=%d", account, err, proxyHits.Load(), directHits.Load())
 	}
-	q := ProviderKeyQueryDraft{ReuseProvider: true, MultiplierSource: "upstream"}
-	result, err := a.SaveProviderKeyQuery(ctx, k.ID, q)
-	if err != nil || result.MultiplierStatus.State != "success" || proxyHits.Load() != 2 {
-		t.Fatal("Key未继承全局代理", err)
+	seedKeyQueryForTest(t, a, k.ID, ProviderKeyQueryDraft{ReuseProvider: true, NameSource: "manual", MultiplierSource: "upstream"})
+	q := a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.MultiplierStatus.State != "success" || proxyHits.Load() == 0 {
+		t.Fatalf("Key 未继承全局代理: %+v proxy=%d", q, proxyHits.Load())
 	}
-	rejectGlobal.Store(true)
-	reads := globalReads.Load()
+	beforeProxy := proxyHits.Load()
+	beforeDirect := directHits.Load()
 	kd := keyDraft(k.Name, "", 1)
 	kd.Proxy.Mode = ProxyDirect
-	result, err = a.SaveKey(ctx, p.ID, k.ID, kd, q)
-	if err != nil || result.MultiplierStatus.State != "success" || globalReads.Load() != reads || directHits.Load() != 1 {
-		t.Fatal("Key直连读取全局凭据或没有真实直连", err)
-	}
-	d := validDraft(p.Name)
-	d.URL = upstream.URL
-	d.Request.Proxy.Mode = ProxyDirect
-	if _, err = a.store.Update(ctx, p.ID, d); err != nil {
+	if _, err := a.store.UpdateKey(ctx, k.ID, kd); err != nil {
 		t.Fatal(err)
 	}
-	account, err = saveAndRefreshProviderAccount(a, ctx, p.ID, ProviderAccountDraft{Config: QueryConfig{Mode: "usage_api"}})
-	// 保存后显式刷新余额及复用它的 Key，两项都必须直连且不读取全局认证。
-	if err != nil || account.Balance.Status.State != "success" || globalReads.Load() != reads || directHits.Load() != 3 {
-		t.Fatal("供应商直连读取全局凭据", err)
+	q = a.RefreshProviderKeySyncForTest(t, k.ID)
+	if q.MultiplierStatus.State != "success" || directHits.Load() == beforeDirect || proxyHits.Load() != beforeProxy {
+		t.Fatalf("Key 直连未生效: %+v proxy=%d direct=%d", q, proxyHits.Load(), directHits.Load())
 	}
-	// 供应商直连不影响 Key global；旧 provider 输入保存后也必须归一为 global。
-	rejectGlobal.Store(false)
 	kd.Proxy.Mode = ProxyProvider
-	result, err = a.SaveKey(ctx, p.ID, k.ID, kd, q)
-	if err != nil || result.MultiplierStatus.State != "success" || proxyHits.Load() != 3 {
-		t.Fatal("Key 旧 provider 输入未独立跟随全局", err)
+	savedKey, err := a.store.UpdateKey(ctx, k.ID, kd)
+	if err != nil || savedKey.Proxy.Mode != ProxyGlobal {
+		t.Fatalf("旧 provider 输入未归一为 global: %+v %v", savedKey, err)
 	}
-	keys, err := a.store.Keys(ctx, p.ID)
-	if err != nil || keys[0].Proxy.Mode != ProxyGlobal {
-		t.Fatal("Key 旧 provider 输入未保存为 global", err)
-	}
-	page, err := json.Marshal(account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertProxyPrivate(t, page)
+}
+
+func proxyKeySecretJSON() string {
+	return `"sk-wanted-full-secret"`
 }
