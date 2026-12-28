@@ -27,13 +27,16 @@
   } = $props();
   /** 浮层、输入与局部错误属于本控件，不持久化。 */
   let open = $state(false), query = $state(""), failure = $state(""), saving = $state(false);
+  /** 只有用户主动输入才过滤候选；打开选择器时保留请求名并展示全部可选上游。 */
+  let searching = $state(false);
   /** 浮层锚点和输入焦点，保证弹窗滚动时定位一致。 */
   let anchor = $state<HTMLDivElement | null>(null), input = $state<HTMLInputElement | null>(null), command = $state<HTMLDivElement | null>(null);
   const text = $derived(query.trim());
-  const options = $derived(names.filter((name) => !excluded.includes(name) && name.toLowerCase().includes(text.toLowerCase())).slice(0, 50));
+  /** 当前行的已选名称可继续选择，同模型其他行的名称仍排除。 */
+  const options = $derived(names.filter((name) => !excluded.includes(name) && (!searching || name.toLowerCase().includes(text.toLowerCase()))));
   const canCreate = $derived(text.length > 0 && text !== value && !excluded.includes(text) && !names.includes(text));
 
-  $effect(() => { if (!open) { query = value; failure = ""; } });
+  $effect(() => { if (!open) { query = value; searching = false; failure = ""; } });
 
   /** 选择或手动添加均只更新父级草稿；保留重复名称和提交失败的就近提示。 */
   async function select(name: string): Promise<void> {
@@ -61,7 +64,7 @@
           {#snippet child({ props })}
             <InputGroup.Input {...props} bind:ref={input} bind:value={query} aria-label={label} aria-expanded={open}
               aria-invalid={!!failure} disabled={disabled || saving} placeholder="添加映射：搜索上游模型，或输入请求名"
-              onfocus={() => open = true} oninput={() => { open = true; failure = ""; }}
+              onfocus={() => open = true} oninput={() => { searching = true; open = true; failure = ""; }}
               onkeydown={(event) => {
                 if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); open = false; }
                 if (event.key === "Enter" && text && !options.length && !canCreate) { event.preventDefault(); void select(text); }
@@ -84,11 +87,11 @@
         <Command.List>
           <Command.Group heading="上游模型">
             {#each options as name (name)}
-              <Command.Item value={name} onSelect={() => void select(name)} disabled={disabled || saving}><Box /><code class="min-w-0 break-all text-xs">{name}</code></Command.Item>
+              <Command.Item value={name} onSelect={() => void select(name)} disabled={disabled || saving}><Box /><code class="min-w-0 break-all text-xs">{name}</code>{#if name === value}<span class="ml-auto shrink-0 text-xs text-muted-foreground">已选</span>{/if}</Command.Item>
             {/each}
           </Command.Group>
           {#if loading}<p class="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground"><LoaderCircle class="size-3 animate-spin" />正在获取上游模型…</p>
-          {:else if !options.length}<p class="px-3 py-2 text-xs text-muted-foreground">{text ? "没有匹配的上游模型" : "暂无上游候选，可输入请求名手动添加"}</p>{/if}
+          {:else if !options.length}<p class="px-3 py-2 text-xs text-muted-foreground">{searching && text ? "没有匹配的上游模型" : "暂无上游候选，可输入请求名手动添加"}</p>{/if}
           {#if queryError || warning}
             <div class="flex min-w-0 items-start gap-2 px-3 py-2">
               <Alert.Root variant="inline-error"><CircleAlert /><Alert.Description>{queryError || warning}</Alert.Description></Alert.Root>
