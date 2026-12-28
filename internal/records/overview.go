@@ -130,6 +130,10 @@ func overviewMetrics(r Record) OverviewMetrics {
 				if a.BillingPending && r.Usage != nil {
 					continue
 				}
+				// 与总用量口径一致：前序 4xx/5xx 未交付失败不单独产生标准费用未知。
+				if a.Usage == nil && !(a.Status >= 200 && a.Status < 300 || a.Status == 101 || a.Status == 0) {
+					continue
+				}
 				usages = append(usages, a.Usage)
 			}
 		}

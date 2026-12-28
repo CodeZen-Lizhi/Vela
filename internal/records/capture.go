@@ -314,7 +314,7 @@ func (b *captureBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// observeFirstByte 以首次实际接收正文或 WebSocket 事件计时，不以成功握手冒充首字。
+// observeFirstByte 记录单次尝试首次收到正文的耗时；仅未失败的成功响应直接写入逻辑记录首字，失败尝试由交付出口确认后再计入。
 func (b *captureBody) observeFirstByte() {
 	if b.attempt.FirstByteMillis != nil {
 		return
@@ -328,7 +328,11 @@ func (b *captureBody) observeFirstByte() {
 	b.attempt.FirstByteMillis = &ms
 	b.run.mu.Lock()
 	defer b.run.mu.Unlock()
-	if b.run.record.FirstByteMillis == nil {
+	if b.attempt.Number >= 1 && b.attempt.Number <= len(b.run.record.Attempts) {
+		b.run.record.Attempts[b.attempt.Number-1].FirstByteMillis = &ms
+		b.run.record.Attempts[b.attempt.Number-1].Status = b.attempt.Status
+	}
+	if b.run.record.FirstByteMillis == nil && (b.attempt.Status >= 200 && b.attempt.Status < 300 || b.attempt.Status == 101) {
 		total := b.started.UnixMilli() - b.run.record.StartedAt + ms
 		b.run.record.FirstByteMillis = &total
 	}
@@ -519,33 +523,84 @@ func (b *captureBody) complete() {
 		} else {
 			b.attempt.Cost, b.attempt.Charges = estimate(r.Pricing, b.usage, b.attempt.Multiplier, r.Tier, time.UnixMilli(r.StartedAt))
 		}
-		if b.usage != nil {
-			if r.Usage == nil {
-				r.Usage = &Usage{}
-			}
-			addUsage(r.Usage, b.usage)
-		}
-		if b.attempt.Cost != nil {
-			if r.Cost == nil {
-				zero := 0.0
-				r.Cost = &zero
-			}
-			*r.Cost += *b.attempt.Cost
-			r.Charges = append(r.Charges, b.attempt.Charges...)
-		} else if !b.attempt.BillingPending {
-			r.UnknownCosts++
-		}
-		// 任一上游尝试无法计价，逻辑请求总费用必须保持未知，而非部分合计冒充完整费用。
-		if r.UnknownCosts > 0 {
-			r.Cost = nil
-		}
 		r.Attempts[b.attempt.Number-1] = b.attempt
+		b.run.reconcileSettlement()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := b.run.saveWithPayload(ctx, b.attempt.Number, b.payload); err != nil {
 			b.run.writeErr = errors.Join(b.run.writeErr, err)
 		}
 	})
+}
+
+// attemptUsageRelevant 判断该尝试缺失用量时是否使逻辑总账保持未知；未向客户端交付的 HTTP 4xx/5xx 失败不再连坐。
+func (s *session) attemptUsageRelevant(a Attempt) bool {
+	if s.record.Protocol == "openai:realtime" && a.Status != 101 {
+		return false
+	}
+	if s.deliveredAttempt != 0 && s.deliveredAttempt == a.Number {
+		return true
+	}
+	return a.Status >= 200 && a.Status < 300 || a.Status == 101 || a.Status == 0
+}
+
+// reconcileSettlement 按当前尝试事实重算逻辑记录的总用量、总费用、未知费用计数与首字，避免前序失败或局部更新残留旧值。
+// 调用方必须已持有 s.mu；r.Usage/r.Cost 在不可完整计价时保持 nil，已知分项仍保留在各 Attempt 中。
+func (s *session) reconcileSettlement() {
+	r := &s.record
+	var total *Usage
+	cost := 0.0
+	charges := []Charge{}
+	unknownCosts := 0
+	billable := 0
+	complete := true
+	var deliveredFirstByte *int64
+	for i := range r.Attempts {
+		a := &r.Attempts[i]
+		if s.deliveredAttempt != 0 && s.deliveredAttempt == a.Number {
+			if a.FirstByteMillis != nil {
+				ms := a.StartedAt - r.StartedAt + *a.FirstByteMillis
+				deliveredFirstByte = &ms
+			}
+		}
+		// 已明确报告用量的尝试（包括携带 usage 的 5xx 错误体）是真实消耗，始终计入合计。
+		if a.Usage != nil {
+			if total == nil {
+				total = &Usage{}
+			}
+			addUsage(total, a.Usage)
+			billable++
+		} else if !a.BillingPending && s.attemptUsageRelevant(*a) {
+			complete = false
+		}
+		if a.BillingPending && a.Cost == nil {
+			continue
+		}
+		if a.Cost != nil {
+			cost += *a.Cost
+			charges = append(charges, a.Charges...)
+			billable++
+		} else if s.attemptUsageRelevant(*a) || a.Usage != nil {
+			// 有真实用量但缺价格/倍率时同样不能按部分费用冒充完整费用。
+			unknownCosts++
+		}
+	}
+	if !complete {
+		r.Usage = nil
+	} else {
+		r.Usage = total
+	}
+	r.UnknownCosts = unknownCosts
+	if unknownCosts > 0 || !complete || billable == 0 {
+		r.Cost = nil
+		r.Charges = []Charge{}
+	} else {
+		r.Cost = &cost
+		r.Charges = charges
+	}
+	if s.deliveredAttempt != 0 {
+		r.FirstByteMillis = deliveredFirstByte
+	}
 }
 
 // sensitiveKey 标识不可保存或复制的认证字段，不清除正常 token 用量字段。

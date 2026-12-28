@@ -6,10 +6,12 @@ import (
 	"github.com/CodeZen-Lizhi/vela/internal/providers"
 	"github.com/CodeZen-Lizhi/vela/internal/records"
 	"io"
+	"net/http"
 	"testing"
+	"time"
 )
 
-// TestRequestRecordsSchedulingIntegration 验证真实调度重试和转移只产生一个逻辑记录，保留各次上游错误。
+// TestRequestRecordsSchedulingIntegration 验证真实调度重试和转移只产生一个逻辑记录，前序失败不抹掉后序成功用量和首字。
 func TestRequestRecordsSchedulingIntegration(t *testing.T) {
 	f := newExecutionFixture(t)
 	ctx := context.Background()
@@ -18,7 +20,19 @@ func TestRequestRecordsSchedulingIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.execution.Executor.Records = history
-	f.fail = true
+	if _, err := f.catalog.DB().Exec(`UPDATE models SET document='{"id":"model-1","modelId":"logical-model","name":"Logical Model","kind":"chat","pricing":{"base":[{"key":"input","price":2,"unit":"million_tokens"},{"key":"output","price":8,"unit":"million_tokens"},{"key":"cache_read","price":0.5,"unit":"million_tokens"}]}}' WHERE id='model-1'`); err != nil {
+		t.Fatal(err)
+	}
+	f.handle = func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		if r.Header.Get("Authorization") == "Bearer key-a" {
+			w.WriteHeader(503)
+			_, _ = io.WriteString(w, `{"error":{"message":"upstream unavailable"}}`)
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":20}}}`)
+	}
 	var output bytes.Buffer
 	if _, err = f.execution.Executor.Execute(ctx, f.request(), &output); err != nil {
 		t.Fatal(err)
@@ -37,11 +51,22 @@ func TestRequestRecordsSchedulingIntegration(t *testing.T) {
 	if len(detail.Attempts) != 3 || detail.Execution != "both" || detail.State != "success" {
 		t.Fatalf("链路不符: %+v", detail)
 	}
-	if detail.Attempts[0].Status != 502 || detail.Attempts[0].Payload == nil || detail.Attempts[0].Payload.ResponseBody == "" {
-		t.Fatal("原始上游错误丢失")
+	if detail.Attempts[0].Status != 503 || detail.Attempts[1].Status != 503 || detail.Attempts[2].Status != 200 ||
+		detail.Attempts[0].Payload == nil || detail.Attempts[0].Payload.ResponseBody == "" {
+		t.Fatalf("原始上游错误或尝试链丢失: %+v", detail.Attempts)
 	}
-	if detail.Cost != nil || detail.Usage != nil {
-		t.Fatal("缺失用量被伪造")
+	if detail.Usage == nil || detail.Usage.Context != 120 || detail.Usage.Output != 30 || detail.Usage.CacheRead != 20 {
+		t.Fatalf("前序 503 抹掉了成功用量: %+v", detail.Usage)
+	}
+	if detail.Cost == nil || *detail.Cost <= 0 || page.Records[0].StandardCost == nil || *page.Records[0].StandardCost <= 0 {
+		t.Fatalf("前序 503 抹掉了成功费用: cost=%v standard=%v", detail.Cost, page.Records[0].StandardCost)
+	}
+	if detail.FirstByteMillis == nil || detail.Attempts[2].FirstByteMillis == nil {
+		t.Fatalf("首字缺失: %+v", detail.FirstByteMillis)
+	}
+	wantFirstByte := detail.Attempts[2].StartedAt - detail.StartedAt + *detail.Attempts[2].FirstByteMillis
+	if *detail.FirstByteMillis != wantFirstByte {
+		t.Fatalf("逻辑首字未对齐成功交付尝试: got=%d want=%d", *detail.FirstByteMillis, wantFirstByte)
 	}
 }
 

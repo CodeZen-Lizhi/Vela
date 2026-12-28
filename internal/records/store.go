@@ -75,7 +75,9 @@ type session struct {
 	writeErr error
 	// clientOutput 保存实际提交给客户端的文本，随逻辑请求释放。
 	clientOutput *responseWriter
-	payloads     map[int]Payload
+	// deliveredAttempt 为已向客户端写出正文的当前出站尝试序号，零表示尚未交付；用于区分未输出的失败尝试与真实消耗。
+	deliveredAttempt int
+	payloads         map[int]Payload
 }
 
 // sessionKey、targetKey 是私有 context 键，防止调用方伪造请求记录。
@@ -133,6 +135,9 @@ func newStore(db *sql.DB, archive *detailArchive) (*Store, error) {
 		return nil, err
 	}
 	if err = s.repairMissingCosts(context.Background()); err != nil {
+		return nil, err
+	}
+	if err = s.repairTransferSettlements(context.Background()); err != nil {
 		return nil, err
 	}
 	if err = s.migrateOverview(); err != nil {
@@ -378,17 +383,9 @@ func (s *session) finish(cause error) error {
 	if r.State == "local" {
 		zero := 0.0
 		r.Cost = &zero
-	}
-	// 任一次尝试未提供完整用量时，总用量保持未知；已知分项仍保留在尝试详情。
-	for _, a := range r.Attempts {
-		// Realtime 未升级成功的握手没有生成会话，保留其未知用量，不抹去后来实际连接的累计值。
-		if r.Protocol == "openai:realtime" && a.Status != 101 {
-			continue
-		}
-		if a.Usage == nil && !a.BillingPending {
-			r.Usage = nil
-			break
-		}
+	} else {
+		// 只让实际向客户端交付内容或成功响应的尝试参与用量完整性判定，前序 503 等未输出失败不再抹掉后续成功用量。
+		s.reconcileSettlement()
 	}
 	if r.Usage != nil && r.FirstByteMillis != nil && r.Usage.Output > 0 {
 		duration := r.DurationMillis
