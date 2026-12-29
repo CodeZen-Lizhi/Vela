@@ -252,3 +252,11 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可校验、6 项发布脚本测试、安装器隔离测试均通过。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 release:prepare 校验。17 项资产上传至草稿后逐项比对 GitHub 返回的状态、大小和 SHA256 摘要，全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 SHA256SUMS 一致；下载后的两个平台更新包重新使用源码公钥验签通过，两个平台发布元数据均为 `0.1.0-beta.33`、同一发布提交且源码状态干净。
 
 候选目录：`.cache/release-beta33/source-20261229132317/build/release/0.1.0-beta.33/darwin-arm64/`、`.cache/release-beta33/source-20261229132317/build/release/0.1.0-beta.33/windows-amd64/`；合并资产目录：`.cache/release-beta33-staging-20261229132456/`；公开下载校验记录：`.cache/release-beta33-public-20261229052559Z/`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
+
+## v0.1.0-beta.34 发布（2026-12-29）
+
+按用户“提交现有的代码，push，然后线上打包一版”的要求，先提交并推送现有代码（`3152e23a495bdf4572dc271f48ed01bfae5c5f3e`），再沿用本机签名构建与 GitHub Releases 分发流程发布 `0.1.0-beta.34`。Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.34 。公开时间为北京时间 2026-12-29 16:06:58，`draft=false`、`prerelease=true`。标签源码为 `cf95e81460f54bed33a8a941f9a1319cf195c9cc`，包含流式有效交付与首字归属修复、网关 401/400/400/404 前置拒绝记入未发上游及本地响应展示修正、429 冷却保留上游错误、Key 权限显式全部/指定模式与模型搜索筛选、设置离开草稿确认，以及纯图标按钮悬停名称、供应商详情抽屉与模型列表等界面交互优化。从干净标签克隆源码构建，未使用 allow-dirty（源码元数据 `dirty=false`）。
+
+版本同步、许可校验、6 项发布脚本测试、安装器隔离测试、Svelte 0 错误/0 警告及干净克隆中的全仓 `go test ./... -count=1` 均通过（提交前另通过 `go vet ./...` 与 56 项前端/脚本测试）。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 `release:prepare` 校验。17 项资产先传至草稿（其中大文件首次上传遇到本机代理连接重置，断点续传重试后全部成功），逐项比对 GitHub 返回的状态、大小和 SHA256 摘要全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 `SHA256SUMS` 一致；下载后的两个平台更新包重新使用源码公钥验签通过；`releases.atom` 已包含 `v0.1.0-beta.34`，可供应用内更新发现；两个平台发布元数据均为 `0.1.0-beta.34`、同一发布提交且源码状态干净。
+
+候选目录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34/source-20261229160145/build/release/0.1.0-beta.34/darwin-arm64/`、`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34/source-20261229160145/build/release/0.1.0-beta.34/windows-amd64/`；合并资产目录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34-staging-20261229080456`；公开下载校验记录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34-public-20261229T080658Z`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
