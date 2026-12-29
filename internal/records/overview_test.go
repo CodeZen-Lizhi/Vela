@@ -82,10 +82,11 @@ func TestOverviewHTTPSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, logical, keys := overviewSums(t, s)
-	if logical.Requests != 1 || logical.Success != 1 || logical.Failed != 0 || logical.DetailsKnown != 1 || logical.Tokens != 240 || logical.Input != 120 || logical.Cached != 80 || logical.Cost != 0 || math.Abs(logical.StandardCost-0.0006) > 1e-12 || logical.UnknownStandard != 0 {
+	// 逻辑总账只汇总成功响应的尝试（120 Token）；500 失败分项仅保留在尝试详情与 Key 累计（240 Token）。
+	if logical.Requests != 1 || logical.Success != 1 || logical.Failed != 0 || logical.DetailsKnown != 1 || logical.Tokens != 120 || logical.Input != 60 || logical.Cached != 40 || logical.Cost != 0 || math.Abs(logical.StandardCost-0.0003) > 1e-12 || logical.UnknownStandard != 0 {
 		t.Fatalf("逻辑汇总错误: %+v", logical)
 	}
-	if keys.Requests != 2 || keys.Success != 1 || keys.Failed != 1 || keys.Tokens != 240 || keys.FirstByteCount != 2 || logical.FirstByteCount != 1 || keys.Cost != 0 || math.Abs(keys.StandardCost-logical.StandardCost) > 1e-12 {
+	if keys.Requests != 2 || keys.Success != 1 || keys.Failed != 1 || keys.Tokens != 240 || keys.FirstByteCount != 2 || logical.FirstByteCount != 1 || keys.Cost != 0 || math.Abs(keys.StandardCost-0.0006) > 1e-12 {
 		t.Fatalf("Key 消耗错误: %+v", keys)
 	}
 	if snapshot.Timezone != "+05:30" || snapshot.FirstDay != "2026-11-13" {

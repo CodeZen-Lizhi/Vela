@@ -155,7 +155,7 @@ func (r *HTTPRunner) Run(ctx context.Context, c Candidate, req ExecutionRequest,
 			return result, ctx.Err()
 		}
 		result.Retryable = true
-		result.Outcome.Penalty = transportPenalty(err)
+		result.Outcome.Penalty = preHeaderTransportPenalty(err)
 		if expired != "" {
 			err = attemptTimeout(&result, expired, first)
 			return result, err
@@ -390,6 +390,9 @@ func validJSONTerminal(protocol string, data []byte) bool {
 			return false
 		}
 		for _, c := range candidates {
+			if strings.TrimSpace(c.FinishReason) == "" {
+				continue
+			}
 			if c.Content != nil {
 				for _, part := range c.Content.Parts {
 					if geminiPartOutput(part) {
@@ -577,7 +580,16 @@ func (s *streamTerminal) observe(protocol, event, data string) bool {
 		block, _ := body["content_block"].(map[string]any)
 		delta, _ := body["delta"].(map[string]any)
 		s.useful = s.useful || outputParts([]any{block, delta}) || anthropicToolOutput(block) || nonemptyText(delta["partial_json"])
-		return kind == "content_block_start" || kind == "content_block_delta"
+		// 空的 text 起始块或尚无 name/partial_json 的空工具块属于空容器前奏，不应锁死故障转移；
+		// 仅在客户端收到不可替换的文字、工具名或工具参数增量后提交。
+		switch kind {
+		case "content_block_start":
+			return anthropicToolOutput(block) || outputParts([]any{block})
+		case "content_block_delta":
+			return outputParts([]any{delta}) || nonemptyText(delta["partial_json"])
+		default:
+			return false
+		}
 	case "gemini", "gemini:generate_content":
 		candidates, _ := body["candidates"].([]any)
 		for _, item := range candidates {
@@ -590,7 +602,6 @@ func (s *streamTerminal) observe(protocol, event, data string) bool {
 				for _, item := range parts {
 					part, _ := item.(map[string]any)
 					if geminiPartOutput(part) {
-						s.finished = true
 						s.useful = true
 						return true
 					}

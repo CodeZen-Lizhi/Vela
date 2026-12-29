@@ -169,7 +169,11 @@ func prepareStreamCapture(req *http.Request, forceStream bool, trace *networkTra
 		run.mediaQuality = quality
 	}
 	specification, quality := run.mediaSpecification, run.mediaQuality
-	saveErr := run.store.save(context.WithoutCancel(req.Context()), run.record, false)
+	// 出站前登记本地尝试必须有有限等待；数据库被清理等事务占用超时时按本地错误中止，
+	// 不脱离客户端取消无限期占用数据库连接或熔断恢复试探名额。
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(req.Context()), 3*time.Second)
+	saveErr := run.store.save(saveCtx, run.record, false)
+	cancelSave()
 	if saveErr != nil {
 		run.record.Attempts = run.record.Attempts[:len(run.record.Attempts)-1]
 	} else if scope, _ := req.Context().Value(attemptKey{}).(*attemptScope); scope != nil {
@@ -427,7 +431,13 @@ func (b *captureBody) observeImageProgress(data []byte) {
 // observeUsage 普通流合并累计快照；Realtime 按独立 response.id 累加，重复终态不重复计费。
 func (b *captureBody) observeUsage(data []byte) {
 	if b.run.record.Protocol != "openai:realtime" {
-		if u := parseUsage(data, b.run.record.Protocol); u != nil {
+		u := parseUsage(data, b.run.record.Protocol)
+		// Anthropic message_start 的 output_tokens=1 是流起始占位值，并非实际输出；
+		// 标记输出未知，后续 message_delta 合并补齐，若中途断流则不会被当作完整用量混入逻辑总账。
+		if u != nil && isAnthropicStartEvent(data, b.run.record.Protocol) {
+			u.outputKnown = false
+		}
+		if u != nil {
 			b.usage = mergeUsage(b.usage, u)
 		}
 		return
@@ -460,6 +470,19 @@ func (b *captureBody) observeUsage(data []byte) {
 	b.usage.inputKnown = b.usage.inputKnown && u.inputKnown
 	b.usage.outputKnown = b.usage.outputKnown && u.outputKnown
 	addUsage(b.usage, u)
+}
+
+// isAnthropicStartEvent 判断流事件是否为 Anthropic message_start 前奏事件。
+func isAnthropicStartEvent(data []byte, protocol string) bool {
+	p := strings.TrimPrefix(protocol, "openai:")
+	if p != "anthropic" && p != "claude:messages" {
+		return false
+	}
+	var event struct {
+		// Type 为 Anthropic 原生事件类型。
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(data, &event) == nil && event.Type == "message_start"
 }
 
 // Close 先关闭原响应，再持久化已观察内容；调用者未读完时不继续主动读取。
@@ -533,19 +556,9 @@ func (b *captureBody) complete() {
 	})
 }
 
-// attemptUsageRelevant 判断该尝试缺失用量时是否使逻辑总账保持未知；未向客户端交付的 HTTP 4xx/5xx 失败不再连坐。
-func (s *session) attemptUsageRelevant(a Attempt) bool {
-	if s.record.Protocol == "openai:realtime" && a.Status != 101 {
-		return false
-	}
-	if s.deliveredAttempt != 0 && s.deliveredAttempt == a.Number {
-		return true
-	}
-	return a.Status >= 200 && a.Status < 300 || a.Status == 101 || a.Status == 0
-}
-
-// reconcileSettlement 按当前尝试事实重算逻辑记录的总用量、总费用、未知费用计数与首字，避免前序失败或局部更新残留旧值。
-// 调用方必须已持有 s.mu；r.Usage/r.Cost 在不可完整计价时保持 nil，已知分项仍保留在各 Attempt 中。
+// reconcileSettlement 按当前尝试事实重算逻辑记录的总用量、总费用、未知费用计数与首字。
+// 仅交付或成功响应的尝试计入逻辑总账；前序未交付失败仍保留在 Attempt 与 Key 维度统计中。
+// 调用方必须已持有 s.mu；交付/成功尝试缺完整用量或价格时 r.Usage/r.Cost 保持 nil。
 func (s *session) reconcileSettlement() {
 	r := &s.record
 	var total *Usage
@@ -563,24 +576,24 @@ func (s *session) reconcileSettlement() {
 				deliveredFirstByte = &ms
 			}
 		}
-		// 已明确报告用量的尝试（包括携带 usage 的 5xx 错误体）是真实消耗，始终计入合计。
-		if a.Usage != nil {
+		relevant := logicalAttemptIncluded(r.Protocol, s.deliveredAttempt, *a)
+		if relevant && a.Usage != nil {
 			if total == nil {
 				total = &Usage{}
 			}
 			addUsage(total, a.Usage)
 			billable++
-		} else if !a.BillingPending && s.attemptUsageRelevant(*a) {
+		} else if !a.BillingPending && relevant {
 			complete = false
 		}
 		if a.BillingPending && a.Cost == nil {
 			continue
 		}
-		if a.Cost != nil {
+		if relevant && a.Cost != nil {
 			cost += *a.Cost
 			charges = append(charges, a.Charges...)
 			billable++
-		} else if s.attemptUsageRelevant(*a) || a.Usage != nil {
+		} else if relevant && a.Cost == nil {
 			// 有真实用量但缺价格/倍率时同样不能按部分费用冒充完整费用。
 			unknownCosts++
 		}
@@ -797,4 +810,18 @@ func upstreamErrorSummary(reason, body string) string {
 		return message
 	}
 	return reason + ": " + message
+}
+
+// logicalAttemptIncluded 判断一次尝试是否计入逻辑记录的总用量、费用与标准费用。
+// 已实际向客户端写出正文的尝试、成功响应的尝试以及 Realtime 已建立的连接计入；
+// 前序未交付正文的失败尝试（含拿到 HTTP 200 后前奏断流）不计入，也不把成功总账变为未知。
+func logicalAttemptIncluded(protocol string, deliveredAttempt int, a Attempt) bool {
+	if deliveredAttempt != 0 && deliveredAttempt == a.Number {
+		return true
+	}
+	if strings.TrimPrefix(protocol, "openai:") == "realtime" {
+		// Realtime 连接建立后每轮 response.done 的用量均为真实消耗，连接后续取消不抹除已发生用量。
+		return a.Status == 101 || a.Status >= 200 && a.Status < 300 && a.Error == ""
+	}
+	return a.Error == "" && (a.Status >= 200 && a.Status < 300 || a.Status == 101 || a.Status == 0)
 }

@@ -21,7 +21,7 @@ type Writer struct {
 	offset int
 	// tails 按内容块和工具索引隔离未完成占位符，queue 在等待时保留事件顺序。
 	tails     map[string]fragment
-	queue     []responseEvent
+	queue     []*responseEvent
 	heldBytes int
 	// prefixes 仅保留每条工具增量最近的路径前缀，用于跨事件判断主目录。
 	prefixes map[string]string
@@ -29,7 +29,8 @@ type Writer struct {
 
 // fragment 将跨事件占位符和原始输出字段关联。
 type fragment struct {
-	// field 和 key 指向待发事件，tail 是结尾的占位符前缀。
+	// owner 持有 field 所在的待发事件；field 和 key 指向待发事件，tail 是结尾的占位符前缀。
+	owner     *responseEvent
 	field     map[string]any
 	key, tail string
 }
@@ -82,7 +83,7 @@ func (w *Writer) Finish() error {
 				return err
 			}
 		}
-		if err := w.drain(); err != nil {
+		if err := w.drain(true); err != nil {
 			return err
 		}
 		w.Flush()
@@ -97,7 +98,7 @@ func (w *Writer) Finish() error {
 		_, err := w.out.Write(raw)
 		return err
 	}
-	w.restoreFields(doc, "", "", false)
+	w.restoreFields(doc, "", "", false, nil)
 	return json.NewEncoder(w.out).Encode(doc)
 }
 
@@ -123,6 +124,7 @@ func (w *Writer) event(block []byte) error {
 		return err
 	}
 	payload := strings.Join(lines, "\n")
+	ev := &responseEvent{}
 	if !decodeDocument([]byte(payload), &doc) {
 		doc = nil
 	}
@@ -135,33 +137,73 @@ func (w *Writer) event(block []byte) error {
 			_, err := w.out.Write(block)
 			return err
 		}
-		if !w.restoreFields(doc, kind, "", false) {
+		if !w.restoreFields(doc, kind, "", false, ev) {
 			doc = nil
 		}
 	}
-	if doc == nil && len(w.queue) == 0 {
+	if doc == nil && len(w.queue) == 0 && len(w.tails) == 0 {
 		_, err := w.out.Write(block)
 		return err
 	}
-	ev := responseEvent{prefix: prefix.Bytes(), body: doc}
+	// 已还原或未完整还原字段的事件统一以结构体形式入队，未变更事件保留原始字节。
+	ev.prefix = prefix.Bytes()
+	ev.body = doc
 	if doc == nil {
 		ev.prefix = bytes.Clone(block)
 	}
 	w.queue = append(w.queue, ev)
 	w.heldBytes += len(block)
-	// 超出并行等待预算时保留未完成引用，防止不闭合的模板阻塞整个长流。
-	if len(w.tails) == 0 || w.heldBytes >= 256<<10 || len(w.queue) >= 128 || kind == "content_block_stop" || kind == "message_stop" || strings.HasPrefix(kind, "response.complet") || doc == nil && strings.TrimSpace(strings.Join(lines, "")) == "[DONE]" {
-		return w.drain()
+	// 流或整条消息结束时强制清空；预算超限或局部内容块结束时只输出无未完成引用的其他事件，
+	// 避免清空其他并行内容块仍在拼接的代号导致客户端收到半截裸代号。
+	if kind == "message_stop" || strings.HasPrefix(kind, "response.complet") || doc == nil && strings.TrimSpace(strings.Join(lines, "")) == "[DONE]" {
+		return w.drain(true)
+	}
+	if len(w.tails) == 0 || w.heldBytes >= 256<<10 || len(w.queue) >= 128 || kind == "content_block_stop" {
+		return w.drain(false)
 	}
 	return nil
 }
 
 // drain 按原序输出等待中的事件，不在写入失败后重新发送。
-func (w *Writer) drain() error {
-	queued := w.queue
-	w.queue = nil
-	w.heldBytes = 0
-	clear(w.tails)
+// all 为 false 时保留仍被 w.tails 引用的事件，确保后续片段到达前不把半截代号发给客户端。
+func (w *Writer) drain(all bool) error {
+	if all {
+		queued := w.queue
+		w.queue = nil
+		w.heldBytes = 0
+		clear(w.tails)
+		if err := w.writeEvents(queued); err != nil {
+			return err
+		}
+		w.Flush()
+		return nil
+	}
+	held := make(map[*responseEvent]bool, len(w.tails))
+	for _, frag := range w.tails {
+		held[frag.owner] = true
+	}
+	remaining := make([]*responseEvent, 0, len(w.tails))
+	heldBytes := 0
+	flushed := make([]*responseEvent, 0, len(w.queue))
+	for _, ev := range w.queue {
+		if held[ev] {
+			remaining = append(remaining, ev)
+			heldBytes += len(ev.prefix)
+		} else {
+			flushed = append(flushed, ev)
+		}
+	}
+	w.queue = remaining
+	w.heldBytes = heldBytes
+	if err := w.writeEvents(flushed); err != nil {
+		return err
+	}
+	w.Flush()
+	return nil
+}
+
+// writeEvents 将已完成的事件批次编码写出。
+func (w *Writer) writeEvents(queued []*responseEvent) error {
 	for _, ev := range queued {
 		data := ev.prefix
 		if ev.body != nil {
@@ -183,8 +225,8 @@ func (w *Writer) drain() error {
 // partialAlias 仅匹配可能成为本机占位符的尾部。
 var partialAlias = regexp.MustCompile(`(?:\{|\{\{(?:[A-Z][A-Z0-9_]{0,23}(?:_(?:[a-z2-7]{0,15}|[a-z2-7]{16}\}?))?)?)$`)
 
-// restoreFields 通过事件类型及索引区分普通文本、思考块和独立工具参数。
-func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
+// restoreFields 通过事件类型及索引区分普通文本、思考块和独立工具参数；owner 用于登记跨事件未完成片段。
+func (w *Writer) restoreFields(value any, kind, lane string, tool bool, owner *responseEvent) bool {
 	changed := false
 	switch m := value.(type) {
 	case []any:
@@ -198,7 +240,7 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 				changed = true
 				continue
 			}
-			if w.restoreFields(v, kind, fmt.Sprint(lane, "/", index), tool) {
+			if w.restoreFields(v, kind, fmt.Sprint(lane, "/", index), tool, owner) {
 				changed = true
 			}
 		}
@@ -221,7 +263,7 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 			}
 			s, ok := v.(string)
 			if !ok {
-				if w.restoreFields(v, kind, lane+"/"+k, arg) {
+				if w.restoreFields(v, kind, lane+"/"+k, arg, owner) {
 					changed = true
 				}
 				continue
@@ -249,7 +291,7 @@ func (w *Writer) restoreFields(value any, kind, lane string, tool bool) bool {
 			}
 			if w.stream {
 				if tail := partialAlias.FindString(s); tail != "" {
-					w.tails[id] = fragment{m, k, tail}
+					w.tails[id] = fragment{owner, m, k, tail}
 					changed = true
 				}
 			}

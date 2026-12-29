@@ -9,7 +9,8 @@ import (
 )
 
 // settlementRepairMarker 保证历史转移结算修复只执行一次，后续启动直接跳过。
-const settlementRepairMarker = "records-settlement-repair-v1"
+// v2 修正 200 前奏断流/失败误连坐及 Anthropic 前奏占位数用量被计入总账的问题。
+const settlementRepairMarker = "records-settlement-repair-v2"
 
 // repairTransferSettlements 一次性修复旧版把前序未交付失败计入总账、以及用错误响应冒充逻辑首字的历史记录。
 // 用量与费用按已知尝试重算；request_totals 与 request_key_totals 按差量调整，概览在同事务标记重建，重复执行不会重复累加。
@@ -71,9 +72,11 @@ func (s *Store) repairTransferSettlements(ctx context.Context) error {
 			probe := &session{record: *r, deliveredAttempt: delivered}
 			probe.reconcileSettlement()
 			next := probe.record
+			next.refreshOutputRate()
 			afterTokens, afterUsageUnknown, afterCost, afterCostUnknown := recordTotalsBefore(next)
 			if beforeTokens == afterTokens && beforeUsageUnknown == afterUsageUnknown && beforeCost == afterCost &&
-				beforeCostUnknown == afterCostUnknown && sameInt64Pointer(beforeFirstByte, next.FirstByteMillis) {
+				beforeCostUnknown == afterCostUnknown && sameInt64Pointer(beforeFirstByte, next.FirstByteMillis) &&
+				sameFloatPointer(r.OutputRate, next.OutputRate) && equalCharges(r.Charges, next.Charges) {
 				continue
 			}
 			if err := applyTransferSettlementDelta(ctx, tx, s, *r, next, beforeTokens, beforeUsageUnknown, beforeCost, beforeCostUnknown); err != nil {
@@ -138,4 +141,25 @@ func sameInt64Pointer(a, b *int64) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+// sameFloatPointer 比较两个可空浮点指针的值与存在性。
+func sameFloatPointer(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// equalCharges 比较两次结算的费用明细列表是否一致。
+func equalCharges(a, b []Charge) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

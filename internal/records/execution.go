@@ -96,7 +96,9 @@ func AttemptProtection(ctx context.Context, protection Protection) error {
 		return nil
 	}
 	attempt.Protection = protection
-	return run.store.save(context.WithoutCancel(ctx), run.record, false)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return run.store.save(saveCtx, run.record, false)
 }
 
 // MarkCircuit 保存实际触发熔断的请求身份；同凭据后续本地拦截可定位此请求。
@@ -105,7 +107,9 @@ func MarkCircuit(ctx context.Context, key, version string) error {
 	if run == nil {
 		return nil
 	}
-	_, err := run.store.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO request_circuits VALUES(?,?,?) ON CONFLICT(key_id) DO UPDATE SET version=excluded.version,request_id=excluded.request_id`, key, version, run.record.ID)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_, err := run.store.db.ExecContext(saveCtx, `INSERT INTO request_circuits VALUES(?,?,?) ON CONFLICT(key_id) DO UPDATE SET version=excluded.version,request_id=excluded.request_id`, key, version, run.record.ID)
 	return err
 }
 
@@ -125,6 +129,9 @@ func AttemptResult(ctx context.Context, cause error) error {
 	attempt := &run.record.Attempts[scope.number-1]
 	if cause != nil {
 		attempt.Error = run.clean(sanitize(cause.Error(), run.secrets))
+	}
+	if cause != nil {
+		run.reconcileSettlement()
 	}
 	if attempt.ImageProgress != nil {
 		if cause != nil || attempt.Error != "" || attempt.Status >= 400 {

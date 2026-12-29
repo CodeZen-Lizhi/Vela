@@ -130,8 +130,13 @@ func overviewMetrics(r Record) OverviewMetrics {
 				if a.BillingPending && r.Usage != nil {
 					continue
 				}
-				// 与总用量口径一致：前序 4xx/5xx 未交付失败不单独产生标准费用未知。
-				if a.Usage == nil && !(a.Status >= 200 && a.Status < 300 || a.Status == 101 || a.Status == 0) {
+				// 与逻辑总账一致：按交付或成功响应的尝试计算标准费用，前序未交付失败不计入也不产生未知。
+				// 对终态记录而言，客户端实际收到内容的尝试即最后一次尝试。
+				delivered := 0
+				if r.State == "success" && len(r.Attempts) > 0 {
+					delivered = r.Attempts[len(r.Attempts)-1].Number
+				}
+				if !logicalAttemptIncluded(r.Protocol, delivered, a) {
 					continue
 				}
 				usages = append(usages, a.Usage)

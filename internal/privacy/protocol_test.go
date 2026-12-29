@@ -179,3 +179,64 @@ func TestEarlierMention(t *testing.T) {
 		t.Fatal(string(body), err, turn.Summary())
 	}
 }
+
+// TestStreamPartialAliasSurvivesCrossLaneDrain 验证队列预算冲刷或其他内容块结束不会把半截代号泄露给客户端。
+func TestStreamPartialAliasSurvivesCrossLaneDrain(t *testing.T) {
+	for _, trigger := range []string{"content_block_stop", "queue_overflow"} {
+		turn := protocolTurn(t, true)
+		secret := "Nocturne"
+		alias := turn.Mask(secret)
+		var out bytes.Buffer
+		w := turn.Writer(&out, true)
+		half := alias[:len(alias)-8]
+		rest := alias[len(alias)-8:]
+
+		events := []string{
+			fmt.Sprintf(`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`),
+			fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, half),
+		}
+		if trigger == "content_block_stop" {
+			// 并行内容块 1 结束触发冲刷，lane 0 的半截代号仍在等待后半段。
+			events = append(events, `{"type":"content_block_stop","index":1}`)
+		} else {
+			for i := 0; i < 130; i++ {
+				events = append(events, `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"other lane"}}`)
+			}
+		}
+		events = append(events,
+			fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, rest),
+			`{"type":"content_block_stop","index":0}`,
+			`{"type":"message_stop"}`,
+		)
+		for _, ev := range events {
+			if _, err := w.Write([]byte("data: " + ev + "\n\n")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Finish(); err != nil {
+			t.Fatal(err)
+		}
+		lane0 := strings.Builder{}
+		for _, block := range strings.Split(strings.TrimSpace(out.String()), "\n\n") {
+			for _, line := range strings.Split(block, "\n") {
+				if !strings.HasPrefix(line, "data:") {
+					continue
+				}
+				var doc map[string]any
+				if json.Unmarshal([]byte(strings.TrimSpace(line[5:])), &doc) != nil {
+					continue
+				}
+				if idx, ok := doc["index"].(float64); ok && int(idx) == 0 {
+					if delta, ok := doc["delta"].(map[string]any); ok {
+						if txt, ok := delta["text"].(string); ok {
+							lane0.WriteString(txt)
+						}
+					}
+				}
+			}
+		}
+		if lane0.String() != secret || strings.Contains(out.String(), half) {
+			t.Fatalf("%s: lane0 应完整还原为原文且不外泄半截代号, got lane0=%q", trigger, lane0.String())
+		}
+	}
+}

@@ -387,18 +387,7 @@ func (s *session) finish(cause error) error {
 		// 只让实际向客户端交付内容或成功响应的尝试参与用量完整性判定，前序 503 等未输出失败不再抹掉后续成功用量。
 		s.reconcileSettlement()
 	}
-	if r.Usage != nil && r.FirstByteMillis != nil && r.Usage.Output > 0 {
-		duration := r.DurationMillis
-		if r.Stream {
-			duration -= *r.FirstByteMillis
-		}
-		if duration > 0 {
-			rate := float64(r.Usage.Output) * 1000 / float64(duration)
-			if !(r.Stream && float64(duration)/float64(max(1, r.DurationMillis)) < 0.1 && rate > 5000) {
-				r.OutputRate = &rate
-			}
-		}
-	}
+	r.refreshOutputRate()
 	// 仅清理请求派生内容；整条 JSON 替换会误伤与凭据重合的配置名称、身份及字段名。
 	texts := []*string{&r.UpstreamModel, &r.Effort, &r.Tier, &r.Error}
 	usages := []*Usage{r.Usage}
@@ -445,6 +434,25 @@ func (s *session) finish(cause error) error {
 		return fmt.Errorf("调用已结束，但保存请求记录失败: %w", err)
 	}
 	return nil
+}
+
+// refreshOutputRate 按当前总用量和首字重算输出速度；缺有效分母时清空旧值，避免重算后残留旧速率。
+// 调用方须已持有 s.mu 且逻辑记录已结束。
+func (r *Record) refreshOutputRate() {
+	r.OutputRate = nil
+	if r.Usage == nil || r.FirstByteMillis == nil || r.Usage.Output <= 0 || r.DurationMillis <= 0 {
+		return
+	}
+	duration := r.DurationMillis
+	if r.Stream {
+		duration -= *r.FirstByteMillis
+	}
+	if duration > 0 {
+		rate := float64(r.Usage.Output) * 1000 / float64(duration)
+		if !(r.Stream && float64(duration)/float64(max(1, r.DurationMillis)) < 0.1 && rate > 5000) {
+			r.OutputRate = &rate
+		}
+	}
 }
 
 // Expire 清理到期正文和明细，累计统计不依赖明细，不受删除影响。

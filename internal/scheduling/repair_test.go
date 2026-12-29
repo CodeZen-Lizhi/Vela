@@ -121,7 +121,7 @@ func TestRepairGeminiRequest(t *testing.T) {
 		if config["includeServerSideToolInvocations"] != true || config["include_server_side_tool_invocations"] != nil || !bytes.Contains(raw, []byte("9007199254740993")) || bytes.Contains(raw, []byte(`"id":"c1"`)) {
 			t.Errorf("body=%s", raw)
 		}
-		_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`)
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -152,14 +152,16 @@ func TestHTTPProtocolTerminals(t *testing.T) {
 		{"responses-json", "openai:responses", `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`, false, true, true},
 		{"responses-failed", "openai:responses", `{"status":"failed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`, false, false, false},
 		{"anthropic-json", "claude:messages", `{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}`, false, true, true},
-		{"gemini-json", "gemini:generate_content", `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`, false, true, true},
+		{"gemini-json", "gemini:generate_content", `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`, false, true, true},
+		{"gemini-json-no-finish-reason", "gemini:generate_content", `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`, false, false, false},
 		{"chat-done", "openai:chat", "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n", true, true, true},
 		{"chat-partial", "openai:chat", "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n", true, false, true},
 		{"responses-stream", "openai:responses", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}}\n\n", true, true, true},
 		{"responses-item-is-not-terminal", "openai:responses", "data: {\"type\":\"response.output_item.done\",\"item\":{}}\n\n", true, false, true},
 		{"anthropic-stop", "claude:messages", "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", true, true, true},
 		{"anthropic-done-is-not-terminal", "claude:messages", "data: [DONE]\n\n", true, false, false},
-		{"gemini-stream", "gemini:generate_content", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}\n\n", true, true, true},
+		{"gemini-stream", "gemini:generate_content", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n", true, true, true},
+		{"gemini-stream-no-finish-reason", "gemini:generate_content", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}\n\n", true, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

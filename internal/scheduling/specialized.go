@@ -92,7 +92,7 @@ func (r *HTTPRunner) runSpecialized(ctx context.Context, c Candidate, req Execut
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		result.Outcome.Penalty = transportPenalty(err)
+		result.Outcome.Penalty = preHeaderTransportPenalty(err)
 		result.Retryable = req.RetrySafe
 		if expired != "" {
 			err = attemptTimeout(&result, expired, first)
