@@ -293,7 +293,7 @@
   overflow-y: auto;
   padding-right: 4px;
 }
-/* 所有页面、弹窗和嵌套滚动区均隐藏滚动条，保留滚轮、触控板及键盘滚动。 */
+/* 全局隐藏所有滚动条（含横向与纵向，覆盖 macOS WKWebView 与 Windows WebView2），保留滚轮、触控板、键盘及横向滑动滚动能力。 */
 * {
   scrollbar-width: none;
 }

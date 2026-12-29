@@ -647,6 +647,7 @@ func forwardEventStream(ctx context.Context, body io.Reader, w io.Writer, protoc
 	var event string
 	var data []string
 	eventBytes, prefetchEvents := 0, 0
+	delivered := false
 	// 提交前保留原始协议字节；提交后任何失败都不得切换目标重放。
 	writePending := func() error {
 		if !result.Committed || pending.Len() == 0 {
@@ -655,6 +656,10 @@ func forwardEventStream(ctx context.Context, body io.Reader, w io.Writer, protoc
 		result.Retryable = false
 		if _, err := w.Write(pending.Bytes()); err != nil {
 			return err
+		}
+		if !delivered && state.useful && !state.failed {
+			records.MarkStreamOutput(ctx)
+			delivered = true
 		}
 		pending.Reset()
 		if flusher, ok := w.(interface{ Flush() }); ok {

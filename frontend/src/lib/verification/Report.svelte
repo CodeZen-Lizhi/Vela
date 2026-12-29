@@ -1,7 +1,7 @@
 <script lang="ts">
   import * as Alert from "$lib/components/ui/alert";
   import * as Empty from "$lib/components/ui/empty";
-  import * as Dialog from "$lib/components/ui/dialog";
+  import * as Sheet from "$lib/components/ui/sheet";
   import { Button } from "$lib/components/ui/button";
   import * as Accordion from "$lib/components/ui/accordion";
   import * as Table from "$lib/components/ui/table";
@@ -9,7 +9,7 @@
   import { Info, CircleCheck, CircleAlert } from "@lucide/svelte";
   import { Badge } from "$lib/components/ui/badge";
   import type { VerificationReport } from "$lib/generated/mygo";
-  import { conclusions, effort, probability, protocols, time } from "./display";
+  import { conclusions, diagnosis, effort, probability, protocols, time } from "./display";
   /** 报告只呈现后端最近一轮的真实结果，不计算替代评分。 */
   let { report }: { /** 当前组合最近一轮报告。 */ report: VerificationReport } =
     $props();
@@ -18,35 +18,6 @@
   const visibleCandidates = $derived(
     expanded ? report.candidates : report.candidates.slice(0, 8),
   );
-  /** 按已核实的上游诊断提供中文解释，未知诊断原样保留。 */
-  function diagnosis(reason: string): string {
-    if (
-      reason ===
-      "Confidence is a closed-set probability within the reference bank."
-    )
-      return "置信度表示当前参考库候选集合内的相对可能性，不能视为模型身份真实性概率。";
-    if (
-      reason ===
-      "The confidence calibration does not match this detector. Confidence is unavailable."
-    )
-      return "置信度校准数据与当前检测器不匹配，无法提供有效置信度。";
-    if (
-      reason ===
-      "Consecutive numbers change differently from the language-model replies in the reference bank. Program-generated, sorted or shuffled numbers often do this. No ranking was produced."
-    )
-      return "回答中的相邻数字变化模式与参考库中的模型回答不同，可能呈现程序生成、排序或打乱数字的特征，本轮未生成排名。";
-    const partial = reason.match(
-      /^Ranked (\d+) valid samples?\. Confidence requires three valid samples\.$/,
-    );
-    if (partial)
-      return `已根据 ${partial[1]} 条有效样本生成候选排名；计算置信度需要完整的 3 条有效样本。`;
-    const insufficient = reason.match(
-      /^Received (\d+)\/3 valid samples\. Three valid samples are required\.$/,
-    );
-    if (insufficient)
-      return `本轮仅收到 ${insufficient[1]} / 3 条有效样本，未满足评分所需的 3 条有效样本。`;
-    return reason || "未提供额外诊断说明";
-  }
   /** 排名分保留四位有效数字，完整原值保留在悬停提示中。 */
   function rankScore(value: number): string {
     return Number(value.toPrecision(4)).toString();
@@ -60,10 +31,10 @@
   };
 </script>
 
-<Dialog.Header class="shrink-0 border-b px-6 py-5 pr-16">
-  <Dialog.Title>验证结果详情</Dialog.Title>
-  <Dialog.Description class="sr-only">当前固定组合最近一轮的验证结论、候选排名与原始样本。</Dialog.Description>
-</Dialog.Header>
+<Sheet.Header class="shrink-0 border-b px-6 py-5 pr-16">
+  <Sheet.Title>验证结果详情</Sheet.Title>
+  <Sheet.Description class="sr-only">当前固定组合最近一轮的验证结论、候选排名与原始样本。</Sheet.Description>
+</Sheet.Header>
 <div class="report-body scroll-quiet">
   <header class="report-identity">
     <span class="v-avatar" aria-hidden="true">{report.target.providerName.slice(0, 1)}</span>

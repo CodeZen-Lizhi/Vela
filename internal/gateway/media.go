@@ -74,7 +74,7 @@ func parseInteractionRequest(body []byte) (model, previous string, stream bool, 
 func (s *Server) interactionResource(w http.ResponseWriter, r *http.Request) {
 	_, id, _ := strings.Cut(r.URL.Path, "/interactions/")
 	if id == "" || strings.Contains(id, "/") || r.Method != http.MethodGet && r.Method != http.MethodDelete {
-		writeClientError(w, r, 400, "invalid_request", "不支持的 Interactions 资源操作")
+		s.rejectBeforeSchedule(w, r, "gemini:interactions", nil, 400, "invalid_request", "不支持的 Interactions 资源操作")
 		return
 	}
 	s.resourceRequest(w, r, "gemini:interactions", id)
@@ -88,12 +88,12 @@ func (s *Server) multipartRequest(w http.ResponseWriter, r *http.Request, protoc
 		return
 	}
 	if r.Method != http.MethodPost || params["boundary"] == "" {
-		writeClientError(w, r, 400, "invalid_request", "需要有效的 multipart POST 请求")
+		s.rejectBeforeSchedule(w, r, protocol, nil, 400, "invalid_request", "需要有效的 multipart POST 请求")
 		return
 	}
 	wire, err := readRequestBody(r)
 	if err != nil {
-		writeClientError(w, r, bodyErrorStatus(err), "invalid_request", err.Error())
+		s.rejectBeforeSchedule(w, r, protocol, nil, bodyErrorStatus(err), "invalid_request", err.Error())
 		return
 	}
 	metadata := make(map[string]string)
@@ -104,7 +104,7 @@ func (s *Server) multipartRequest(w http.ResponseWriter, r *http.Request, protoc
 			break
 		}
 		if readErr != nil {
-			writeClientError(w, r, 400, "invalid_request", "multipart 请求无效")
+			s.rejectBeforeSchedule(w, r, protocol, nil, 400, "invalid_request", "multipart 请求无效")
 			return
 		}
 		name := part.FormName()
@@ -112,7 +112,7 @@ func (s *Server) multipartRequest(w http.ResponseWriter, r *http.Request, protoc
 			data, fieldErr := io.ReadAll(io.LimitReader(part, 4097))
 			if fieldErr != nil || len(data) > 4096 || metadata[name] != "" {
 				_ = part.Close()
-				writeClientError(w, r, 400, "invalid_request", "表单字段过长或重复")
+				s.rejectBeforeSchedule(w, r, protocol, nil, 400, "invalid_request", "表单字段过长或重复")
 				return
 			}
 			metadata[name] = string(data)
@@ -120,15 +120,15 @@ func (s *Server) multipartRequest(w http.ResponseWriter, r *http.Request, protoc
 		_ = part.Close()
 	}
 	kind := protocolType(protocol)
+	body, _ := json.Marshal(metadata)
 	if metadata["model"] == "" {
-		writeClientError(w, r, 400, "invalid_request", "model 为必填字段")
+		s.rejectBeforeSchedule(w, r, protocol, body, 400, "invalid_request", "model 为必填字段")
 		return
 	}
 	if err := s.requireModelKind(r, metadata["model"], modelKind(kind)); err != nil {
-		writeClientError(w, r, 404, "model_not_found", err.Error())
+		s.rejectBeforeSchedule(w, r, protocol, body, 404, "model_not_found", err.Error())
 		return
 	}
-	body, _ := json.Marshal(metadata)
 	s.executeHTTP(w, r, scheduling.ExecutionRequest{Request: scheduling.Request{Model: metadata["model"], Protocol: protocol}, Type: kind, Path: r.URL.Path, Body: body, WireBody: wire, RetrySafe: kind == "image"})
 }
 
@@ -158,7 +158,7 @@ func (s *Server) videos(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/videos/"), "/")
 	if len(parts) < 1 || len(parts) > 2 || parts[0] == "" || parts[0] == "." || parts[0] == ".." || len(parts) == 2 && parts[1] != "content" || r.Method != http.MethodGet && r.Method != http.MethodDelete {
-		writeClientError(w, r, 400, "invalid_request", "不支持的视频操作")
+		s.rejectBeforeSchedule(w, r, "openai:video", nil, 400, "invalid_request", "不支持的视频操作")
 		return
 	}
 	s.resourceRequest(w, r, "openai:video", parts[0])
@@ -170,19 +170,19 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(path, "/v1beta/files/") {
 		id := strings.TrimPrefix(path, "/v1beta/")
 		if strings.Contains(strings.TrimPrefix(id, "files/"), "/") || strings.HasSuffix(id, "/") || r.Method != http.MethodGet && r.Method != http.MethodDelete {
-			writeClientError(w, r, 400, "invalid_request", "不支持的文件操作")
+			s.rejectBeforeSchedule(w, r, "gemini:files", nil, 400, "invalid_request", "不支持的文件操作")
 			return
 		}
 		s.resourceRequest(w, r, "gemini:files", id)
 		return
 	}
 	if path != "/v1beta/files" || r.Method != http.MethodGet && r.Method != http.MethodPost {
-		writeClientError(w, r, 400, "invalid_request", "不支持的文件操作")
+		s.rejectBeforeSchedule(w, r, "gemini:files", nil, 400, "invalid_request", "不支持的文件操作")
 		return
 	}
 	wire, err := readRequestBody(r)
 	if err != nil {
-		writeClientError(w, r, bodyErrorStatus(err), "invalid_request", err.Error())
+		s.rejectBeforeSchedule(w, r, "gemini:files", nil, bodyErrorStatus(err), "invalid_request", err.Error())
 		return
 	}
 	// 无模型文件接口沿旧版按供应商/Key 选路；路由元信息不包含上传二进制。

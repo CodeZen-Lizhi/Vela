@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { registerDraft } from "./dirty";
   import { Label } from "$lib/components/ui/label";
   import { Badge } from "$lib/components/ui/badge";
   import * as Alert from "$lib/components/ui/alert";
@@ -177,6 +178,7 @@
     keyRequested = true;
     untrack(() => void loadKey());
   });
+  $effect(() => registerDraft(() => portChanged || (editing && !!draft)));
 </script>
 
 <div class="grid gap-5">

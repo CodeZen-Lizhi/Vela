@@ -82,6 +82,8 @@ export interface Attempt {
   status: number;
   startedAt: number;
   durationMillis: number;
+  /** Delivered 表示流式有效内容已经写出，后续断流仍保留此次交付事实。 */
+  delivered?: boolean;
   /** FirstByteMillis 未收到正文时为 nil；Error 只包含传输或执行错误，原始错误正文见 Payload。 */
   firstByteMillis: number | null;
   error: string;
@@ -975,7 +977,7 @@ export interface ProviderModelMappingsDraft {
   mappings: ProviderModelMapping[];
 }
 
-/** ProviderModelPermissions 将全部模式与指定零个独立保留；主动不选任何项保存时调用方应传 AllModels=true。 */
+/** ProviderModelPermissions 将全部模式与指定零个独立保留；只有显式选择全部时才传 AllModels=true。 */
 export interface ProviderModelPermissions {
   /** AllModels 为 true 时自动覆盖当前和以后关联的模型，此时 ModelIDs 必须为空。 */
   allModels: boolean;
@@ -983,10 +985,14 @@ export interface ProviderModelPermissions {
   modelIds: string[];
 }
 
-/** ProviderModelsDraft 原子替换供应商的完整关联集合；保留项的启停、映射及权限不变，不为新增关联配置 Key 权限。 */
+/** ProviderModelsDraft 原子替换供应商的完整关联集合；保留项的启停、映射及权限不变，新增关联按显式选择授予指定模型权限。 */
 export interface ProviderModelsDraft {
   /** ModelIDs 完整目标关联集合，使用统一模型的本地稳定身份。 */
   modelIds: string[];
+  /** NewModelPermission 仅用于本次新增模型，空值或 keep 保持原权限，selected_keys 指定 Key，all_enabled_keys 选择全部启用 Key。 */
+  newModelPermission?: string;
+  /** PermissionKeyIDs 仅在 selected_keys 模式使用，传入当前供应商的 Key 稳定身份。 */
+  permissionKeyIds?: string[];
 }
 
 /** ProviderOverview 是供应商列表的一行：配置加上由 Key 汇总出的展示信息。 */
@@ -1855,7 +1861,7 @@ export const VelaService = {
   saveProviderKey(providerID: string, keyID: string, draft: ProviderKeyDraft, query: ProviderKeyQueryDraft): Promise<ProviderKeyQuery> {
     return call("VelaService.SaveProviderKey", providerID, keyID, draft, query);
   },
-  /** SaveProviderKeyModelPermissions 保存当前 Key 权限；界面主动取消全选需显式使用全部模式。 */
+  /** SaveProviderKeyModelPermissions 保存当前 Key 权限；清空指定模型仍保留指定模式。 */
   saveProviderKeyModelPermissions(keyID: string, p: ProviderModelPermissions): Promise<void> {
     return call("VelaService.SaveProviderKeyModelPermissions", keyID, p);
   },
@@ -1867,7 +1873,7 @@ export const VelaService = {
   saveProviderModelMappings(providerID: string, drafts: ProviderModelMappingsDraft[]): Promise<void> {
     return call("VelaService.SaveProviderModelMappings", providerID, drafts);
   },
-  /** SaveProviderModels 一次替换供应商全部模型关联；Key 权限由独立权限入口维护。 */
+  /** SaveProviderModels 一次替换供应商全部模型关联；同步处理移除清理和显式选择的新增模型授权。 */
   saveProviderModels(providerID: string, draft: ProviderModelsDraft): Promise<void> {
     return call("VelaService.SaveProviderModels", providerID, draft);
   },

@@ -17,7 +17,7 @@
 	bind:this={ref}
 	data-slot="field-legend"
 	data-variant={variant}
-	class={cn("mb-3 font-semibold uppercase data-[variant=label]:text-xs data-[variant=legend]:text-xs", className)}
+	class={cn("mb-3 font-semibold normal-case tracking-normal data-[variant=label]:text-xs data-[variant=legend]:text-xs", className)}
 	{...restProps}
 >
 	{@render children?.()}

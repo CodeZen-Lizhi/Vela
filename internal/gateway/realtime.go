@@ -44,17 +44,17 @@ func realtimeQuery(r *http.Request) (url.Values, error) {
 // realtime 接收标准 OpenAI Realtime 连接；整条连接经同一次真实调度准入并随暂停/退出清理。
 func (s *Server) realtime(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 GET")
+		s.rejectBeforeSchedule(w, r, "openai:realtime", nil, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 GET")
 		return
 	}
 	query, err := realtimeQuery(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		s.rejectBeforeSchedule(w, r, "openai:realtime", nil, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 	model := query.Get("model")
 	if err = s.requireModel(r, model); err != nil {
-		writeError(w, http.StatusNotFound, "model_not_found", err.Error())
+		s.rejectBeforeSchedule(w, r, "openai:realtime", nil, http.StatusNotFound, "model_not_found", err.Error())
 		return
 	}
 	conn, err := websocket.Accept(w, r, nil)

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { registerDraft } from "./dirty";
   import * as Alert from "$lib/components/ui/alert";
   import { isMyGo } from "mygo-runtime";
   import { onMount, untrack } from "svelte";
@@ -92,6 +93,7 @@
       busy = false;
     }
   }
+  $effect(() => registerDraft(() => saved !== undefined && days !== saved));
 </script>
 
 <section class="grid gap-4 px-5 py-4 @lg:grid-cols-[minmax(0,1fr)_auto] @lg:items-center" aria-label={title}>

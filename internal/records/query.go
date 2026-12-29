@@ -360,7 +360,7 @@ func (s *Store) Active(ctx context.Context, ids []string) ([]Record, error) {
 	return result, rows.Err()
 }
 
-// Totals 读取清理后仍保留的日、供应商、模型和协议累计，不从明细回算。
+// Totals 读取清理后仍保留的日、供应商、模型和协议累计，不从明细回算；没有目录身份的请求归为未知模型。
 func (s *Store) Totals(ctx context.Context, q Query) ([]Aggregate, error) {
 	if q.Source != "" || q.Search != "" || len(q.States) > 0 || len(q.Types) > 0 || len(q.Executions) > 0 || len(q.Transports) > 0 {
 		return nil, errors.New("长期统计仅支持时间、供应商、模型与协议筛选")
@@ -381,7 +381,7 @@ func (s *Store) Totals(ctx context.Context, q Query) ([]Aggregate, error) {
 		where = append(where, "t.day<=?")
 		args = append(args, timeDay(s, q.End))
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT t.day,t.provider_id,t.model_id,t.protocol,COALESCE(p.name,t.provider_name||CASE WHEN t.provider_id!='' THEN '（已删除）' ELSE '' END),COALESCE(json_extract(m.document,'$.name'),t.model_name||'（已删除）'),t.requests,t.tokens,t.cost,t.unknown_usage,t.unknown_cost FROM request_totals t LEFT JOIN providers p ON p.id=t.provider_id LEFT JOIN models m ON m.id=t.model_id WHERE `+strings.Join(where, " AND ")+` ORDER BY t.day DESC,t.provider_id,t.model_id,t.protocol LIMIT 10001`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT t.day,t.provider_id,t.model_id,t.protocol,COALESCE(p.name,t.provider_name||CASE WHEN t.provider_id!='' THEN '（已删除）' ELSE '' END),CASE WHEN t.model_id='' THEN '未知模型' ELSE COALESCE(json_extract(m.document,'$.name'),t.model_name||'（已删除）') END,t.requests,t.tokens,t.cost,t.unknown_usage,t.unknown_cost FROM request_totals t LEFT JOIN providers p ON p.id=t.provider_id LEFT JOIN models m ON m.id=t.model_id WHERE `+strings.Join(where, " AND ")+` ORDER BY t.day DESC,t.provider_id,t.model_id,t.protocol LIMIT 10001`, args...)
 	if err != nil {
 		return nil, err
 	}

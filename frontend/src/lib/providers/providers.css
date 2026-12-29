@@ -17,7 +17,9 @@
 
 .provider-actions { display:flex; justify-content:center; align-items:center; gap:2px; }
 .provider-row-actions { --row-action-size:2rem; }
-.provider-key-actions { --row-action-size:1.625rem; gap:1px; }
+.provider-key-actions { --row-action-size:1.625rem; gap:4px; }
+/* 恢复健康/权限/编辑 与 启停/删除 之间增加分组留白，拉开视觉间隔并容纳开关热区，降低误触概率。 */
+.provider-key-actions > [data-slot="switch"] { margin-inline:4px; }
 .provider-balance { display:inline-flex; align-items:baseline; gap:0; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .provider-balance.is-empty { color:var(--muted-foreground); font-weight:400; }
 .provider-currency-symbol { color:var(--primary); font-size:12px; font-weight:650; }
@@ -29,11 +31,18 @@
 .provider-fields-grid[data-slot=field-group] { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
 .provider-form-footer { display:flex; justify-content:flex-end; gap:8px; border-top:1px solid var(--border); padding:17px 0 0; margin-top:22px; background:var(--background); }
 
-.provider-drawer { overflow:hidden; }
+/* PM-R04：供应商详情抽屉宽度为 min(1120px,76vw)，窗口不超过 900px 时铺满。 */
+.provider-drawer[data-slot="sheet-content"][data-side="right"] { width:min(1120px,76vw); max-width:none; overflow:hidden; }
+@media(max-width:900px) {
+ .provider-drawer[data-slot="sheet-content"][data-side="right"] { width:100vw; max-width:100vw; border-left:0; border-radius:0; }
+}
 
-.provider-drawer-heading { padding:24px 28px; border-bottom:1px solid var(--border); padding-right:64px; }
-.provider-detail-identity { display:flex; flex-direction:column; align-items:flex-start; gap:6px; min-width:0; }
-.provider-detail-title { display:flex; align-items:center; flex-wrap:wrap; gap:12px; min-width:0; }
+.provider-drawer-heading { padding:20px 24px 16px; border-bottom:1px solid var(--border); padding-right:64px; }
+.provider-detail-title { display:flex; align-items:center; gap:8px; min-width:0; }
+.provider-detail-title [data-slot="sheet-title"] { font-size:18px; letter-spacing:normal; }
+.provider-website-link { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; flex-shrink:0; border-radius:6px; color:var(--muted-foreground); text-decoration:none; transition:background .15s,color .15s; }
+.provider-website-link:hover { background:var(--muted); color:var(--primary); }
+.provider-website-link:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 .provider-tabs { margin-inline:28px; flex-shrink:0; }
 
 .provider-drawer-body { padding:24px 28px; overflow:auto; min-height:0; flex:1; }
@@ -70,7 +79,8 @@
 .provider-model-row { display:flex; gap:12px; padding:16px; align-items:center; border-top:1px solid var(--border); }
 .provider-model-row:first-child { border-top:0; }
 .provider-model-row code { color:var(--muted-foreground); font-size:11px; overflow-wrap:anywhere; }
-.provider-selection { max-height:45dvh; overflow:auto; border:1px solid var(--border); border-radius:9px; }
+.provider-selection-body { display:flex; flex-direction:column; gap:12px; min-height:0; padding:2px; }
+.provider-selection { display:flex; flex-direction:column; min-height:0; max-height:45dvh; overflow:hidden; border:1px solid var(--border); border-radius:9px; }
 .provider-check-row { display:flex; align-items:center; gap:12px; padding:13px 15px; border-bottom:1px solid var(--border); font-size:12px; }
 .provider-check-row:last-child { border-bottom:0; }
 .provider-query-layout { display:grid; grid-template-columns:170px minmax(0,1fr); gap:20px; }
@@ -102,12 +112,12 @@
  .provider-table th,.provider-table td { --table-head-inset:6px; padding:12px 6px; }
  .provider-identity { gap:6px; }
  .provider-key-summary { gap:4px; }
- .provider-drawer-heading { padding-left:20px; }
+ .provider-drawer-heading { padding:18px 20px 14px; padding-right:60px; }
  .provider-drawer-body { padding:20px; }
  .provider-tabs { margin-inline:20px; }
 }
 @media(max-width:900px) {
- .provider-drawer-heading { padding:20px 64px 20px 20px; }
+ .provider-drawer-heading { padding:16px 56px 12px 20px; }
  .provider-drawer-body { padding:20px; }
  .provider-tabs { margin-inline:20px; }
  .provider-actions { justify-content:flex-start; }

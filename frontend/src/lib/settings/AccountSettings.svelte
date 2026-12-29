@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { registerDraft } from "./dirty";
   import { Label } from "$lib/components/ui/label";
   import * as Field from "$lib/components/ui/field";
   import * as Alert from "$lib/components/ui/alert";
@@ -33,6 +34,7 @@
   }
   /** 取消尚未保存的所有刷新策略改动。 */
   function cancel():void{draft={...saved};error="";}
+  $effect(() => registerDraft(() => changed));
 </script>
 
 <form class="settings-card" novalidate onsubmit={save} aria-label="上游信息刷新">

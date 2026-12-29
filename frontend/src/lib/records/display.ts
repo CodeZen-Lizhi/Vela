@@ -194,6 +194,29 @@ export function recordTarget(row: RecordsRecord): { providerName: string; keyNam
   };
 }
 
+/** 列表仅汇总明确跳过的候选，按身份去重，悬停保留供应商与 Key 的对应关系。 */
+export function listTarget(row: RecordsRecord): {
+  /** 两行摘要与多 Key 场景的完整阻断名单。 */
+  providerName: string; keyName: string; hint?: string;
+} {
+  if (row.state !== "local") return recordTarget(row);
+  const providers = new Set<string>();
+  const keys = new Map<string, string>();
+  for (const candidate of row.candidates ?? []) {
+    if (!candidate.reason || !(candidate.keyId || candidate.keyName)) continue;
+    const provider = candidate.providerId || candidate.providerName || row.providerName;
+    providers.add(provider);
+    const id = JSON.stringify([provider, candidate.keyId || candidate.keyName]);
+    keys.set(id, `${candidate.providerName || row.providerName || "—"} / ${candidate.keyName || "—"}`);
+  }
+  if (keys.size < 2) return recordTarget(row);
+  return {
+    providerName: providers.size > 1 ? `${providers.size} 个供应商均不可用` : recordTarget(row).providerName,
+    keyName: `${keys.size} 个 Key 均被跳过`,
+    hint: [...keys.values()].join("、"),
+  };
+}
+
 /** 只有本页成员与顺序确定不变时才替换活跃行。搜索、执行方式和供应商可能随尝试变化，交给后端按原快照复核。 */
 export function mergeActiveRows(rows: RecordsRecord[], updates: RecordsRecord[], q: Query): RecordsRecord[] | null {
   if (q.search || q.providerId || q.executions.length) return null;

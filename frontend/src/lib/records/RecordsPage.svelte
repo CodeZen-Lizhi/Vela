@@ -51,7 +51,7 @@
     emptyQuery,
     mergeActiveRows,
     executionCounts,
-    recordTarget,
+    listTarget,
   } from "./display";
   import "./records.css";
   import { tableLayout } from "$lib/list-layout/table-layout";
@@ -432,13 +432,15 @@
             >
           </Table.Row></Table.Header
         ><Table.Body
-          >{#each result?.records ?? [] as row (row.id)}<Table.Row
+          >{#each result?.records ?? [] as row (row.id)}
+              {@const protocolName = protocol(row.protocol)}
+              <Table.Row
               class="record-row"
               data-record-id={row.id}
               data-record-state={row.state}
               role="button"
               tabindex={0}
-              aria-label={`查看 ${row.model || "未知模型"} 请求详情`}
+              aria-label={`查看 ${row.model || "—"} 请求详情`}
               aria-haspopup="dialog"
               onclick={(event) => openRecord(event, row.id)}
               onkeydown={(event) => {
@@ -452,12 +454,16 @@
                 ><small>{date(row.startedAt, "day")}</small></Table.Cell
               ><Table.Cell>{@render modelCell(row)}</Table.Cell><Table.Cell
                 >{@render providerCell(row)}</Table.Cell
-              ><Table.Cell
-                ><span class="record-protocol"><span>{protocol(row.protocol).split(" ")[0]}</span><span>{protocol(row.protocol).split(" ").slice(1).join(" ")}</span></span
-                ></Table.Cell
+              ><Table.Cell>
+                  <span class="record-protocol">
+                    <Hint overflowOnly text={protocolName}>{#snippet children(props)}<span {...props}>{protocolName.split(" ")[0]}</span>{/snippet}</Hint>
+                    <Hint overflowOnly text={protocolName}>{#snippet children(props)}<span {...props}>{protocolName.split(" ").slice(1).join(" ")}</span>{/snippet}</Hint>
+                  </span></Table.Cell
               ><Table.Cell>{@render stateCell(row)}</Table.Cell><Table.Cell>{@render typeCell(row)}</Table.Cell
               ><Table.Cell>{@render usageCell(row)}</Table.Cell><Table.Cell
-                >{#if row.state === "active" || row.standardCost == null && row.cost == null}
+                >{#if row.state === "local"}
+                  <span class="record-missing" aria-label="未发上游，无上游费用">—</span>
+                {:else if row.state === "active" || row.standardCost == null && row.cost == null}
                   <span class="record-missing" aria-label={row.state === "active" ? "费用待请求结束后展示" : "费用未知"}>—</span>
                 {:else}
                   <div class="record-cost-pair">
@@ -514,7 +520,7 @@
 <!-- 参数紧随模型名且保持同一行；长名称省略，上游映射保留独立信息行。 -->
 {#snippet modelCell(row: RecordsRecord)}
   <div class="record-model-line" data-column-line>
-    <Hint overflowOnly text={row.model || "未知模型"}>{#snippet children(hintProps4)}<strong {...hintProps4} class="record-model" data-column-text>{row.model || "未知模型"}</strong>{/snippet}</Hint>
+    <Hint overflowOnly text={row.model || "—"}>{#snippet children(hintProps4)}<strong {...hintProps4} class="record-model" data-column-text>{row.model || "—"}</strong>{/snippet}</Hint>
     {#if row.effort}<Badge variant="parameter">{row.effort}</Badge>{/if}
     <TierBadge tier={row.tier} />
   </div>
@@ -523,13 +529,13 @@
 <!-- 执行供应商或已知本地阻断供应商与 Key 分两行展示，只有真实尝试才计算重试/转移。 -->
 {#snippet providerCell(row: RecordsRecord)}
   {@const activity = executionCounts(row)}
-  {@const target = recordTarget(row)}
-  <div class="record-provider-line" data-column-line><Hint overflowOnly text={target.providerName}>{#snippet children(hintProps6)}<strong {...hintProps6} class="record-truncate" data-column-text>{target.providerName}</strong>{/snippet}</Hint>
+  {@const target = listTarget(row)}
+  <div class="record-provider-line" data-column-line><Hint overflowOnly={!target.hint} text={target.hint ?? target.providerName}>{#snippet children(hintProps6)}<strong {...hintProps6} class="record-truncate" data-column-text>{target.providerName}</strong>{/snippet}</Hint>
     {#if activity.transfers}<Badge  variant="warning"  aria-label={`转移 ${activity.transfers} 次`}><Shuffle aria-hidden="true" />{activity.transfers}</Badge>{/if}
     {#if activity.retries}<Badge  variant="info"  aria-label={`重试 ${activity.retries} 次`}><RefreshCw aria-hidden="true" />{activity.retries}</Badge>{/if}
   </div>
   <!-- 仅实际执行身份显示倍率快照；本地阻断及未采集记录不伪造倍率。 -->
-  <small class="record-key-line" data-column-line><Hint overflowOnly text={target.keyName}>{#snippet children(hintProps9)}<span {...hintProps9} class="record-truncate" data-column-text>{target.keyName}</span>{/snippet}</Hint>{#if row.state !== "local" && row.keyName && row.multiplier != null}<span class="record-key-multiplier">（×{row.multiplier}）</span>{/if}</small>
+  <small class="record-key-line" data-column-line><Hint overflowOnly={!target.hint} text={target.hint ?? target.keyName}>{#snippet children(hintProps9)}<span {...hintProps9} class="record-truncate" data-column-text>{target.keyName}</span>{/snippet}</Hint>{#if row.state !== "local" && row.keyName && row.multiplier != null}<span class="record-key-multiplier">（×{row.multiplier}）</span>{/if}</small>
 {/snippet}
 <!-- 状态单独显示和筛选，进行中保留既定动画。 -->
 {#snippet stateCell(row: RecordsRecord)}

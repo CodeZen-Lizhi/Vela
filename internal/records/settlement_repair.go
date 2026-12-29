@@ -64,12 +64,7 @@ func (s *Store) repairTransferSettlements(ctx context.Context) error {
 			beforeTokens, beforeUsageUnknown, beforeCost, beforeCostUnknown := recordTotalsBefore(*r)
 			beforeFirstByte := r.FirstByteMillis
 
-			// 成功逻辑记录的最终一次尝试即客户端实际收到结果的尝试；失败逻辑记录不回填成功首字。
-			delivered := 0
-			if r.State == "success" && len(r.Attempts) > 0 {
-				delivered = r.Attempts[len(r.Attempts)-1].Number
-			}
-			probe := &session{record: *r, deliveredAttempt: delivered}
+			probe := &session{record: *r}
 			probe.reconcileSettlement()
 			next := probe.record
 			next.refreshOutputRate()

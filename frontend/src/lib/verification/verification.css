@@ -7,13 +7,15 @@
 }
 .v-toolbar {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
+  gap: 0 16px;
+  padding-inline: 16px;
   border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
+  flex-wrap: wrap-reverse;
 }
+/* 右侧控件保留上下留白，页签延伸到工具栏底线。 */
+.v-toolbar-actions, .v-filters { padding-block: 12px; }
 .v-toolbar-actions {
   display: flex;
   align-items: center;
@@ -288,7 +290,7 @@
 }
 /* 两个桌面窄窗口使用相同列数与工具栏分行，所有结果列和操作直接可见。 */
 @media (max-width: 1100px) {
-  .v-toolbar { gap:12px; padding:14px 16px; }
+  .v-toolbar { column-gap:12px; }
   .v-filters { flex-shrink:1; justify-content:flex-start; flex-wrap:nowrap; }
   .v-result-filters { flex:1; flex-wrap:nowrap; }
   .v-search { width:auto; flex:1; }

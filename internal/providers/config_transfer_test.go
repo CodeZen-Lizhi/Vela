@@ -244,6 +244,10 @@ func TestConfigurationMergeModes(t *testing.T) {
 			if err = s.SaveModels(ctx, destination.provider, ProviderModelsDraft{ModelIDs: []string{destination.ids[0], destination.ids[2]}}); err != nil {
 				t.Fatal(err)
 			}
+			// 导入新关联不应触发关联弹窗的授权策略，本机独有的指定零模型 Key 必须保持原权限。
+			if err = s.SaveModelPermissions(ctx, destination.keys[0], ProviderModelPermissions{}); err != nil {
+				t.Fatal(err)
+			}
 			if err = s.SaveMappings(ctx, destination.provider, []ProviderModelMappingsDraft{{ModelID: destination.ids[0], Mappings: []ProviderModelMapping{{RequestName: "本机映射", Priority: 1}}}}); err != nil {
 				t.Fatal(err)
 			}
@@ -275,6 +279,7 @@ func TestConfigurationMergeModes(t *testing.T) {
 				modelIDs[id] = destination.ids[i]
 			}
 			importTransferFixture(t, s, value, modelIDs, overwrite)
+			assertModelPermissions(t, s, destination.keys[0], false)
 			if got := configurationHistorySnapshot(t, s); !reflect.DeepEqual(history, got) {
 				for table := range history {
 					if !reflect.DeepEqual(history[table], got[table]) {

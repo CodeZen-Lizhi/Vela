@@ -3,7 +3,9 @@
   import { tick, untrack } from "svelte";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
-  import { ChevronDown } from "@lucide/svelte";
+  import * as InputGroup from "$lib/components/ui/input-group";
+  import { VelaService } from "$lib/generated/mygo";
+  import { ChevronDown, Copy, Check } from "@lucide/svelte";
   import * as Collapsible from "$lib/components/ui/collapsible";
   import { Switch } from "$lib/components/ui/switch";
   import * as Field from "$lib/components/ui/field";
@@ -18,6 +20,21 @@
   let draft = $state<ProviderDraft>(untrack(() => provider ? {name: provider.name, website: provider.website, url: provider.url, request: {...provider.request, proxy:{...provider.request.proxy}}} : {
     name: "", website: "", url: "", request: { attempts: 0, streamTotalMillis: 0, firstByteSeconds: 0, requestSeconds: 0, proxy: {mode: "global"}, responsesWebSocket: false },
   }));
+  /** 服务地址复制反馈仅表示本次复制动作完成，不改变草稿或保存状态。 */
+  let urlCopied = $state(false);
+  let urlCopyTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 复制当前服务地址草稿，便于在编辑或排查连接时直接取用。 */
+  async function copyServiceUrl(): Promise<void> {
+    if (!draft.url.trim()) return;
+    try {
+      await VelaService.copyText(draft.url);
+      urlCopied = true;
+      clearTimeout(urlCopyTimer);
+      urlCopyTimer = setTimeout(() => { urlCopied = false; }, 1500);
+    } catch {
+      urlCopied = false;
+    }
+  }
   /** 高级设置默认折叠，收起只影响显示，草稿和约束始终保留。 */
   let advanced = $state(false);
   /** 可空数值对应后端的“使用默认值”，秒输入只在提交时转换为毫秒。 */
@@ -45,7 +62,7 @@
     <Field.Set disabled={busy} class="contents">
       <Field.Group class="provider-editor-fields">
         <Field.Field orientation="horizontal" class="provider-setting-row"><Field.Label for="provider-name">供应商名称 <span class="text-destructive">*</span></Field.Label><Field.Content><Input id="provider-name" bind:value={draft.name} maxlength={80} required placeholder="例如：主力中转站" /></Field.Content></Field.Field>
-        <Field.Field orientation="horizontal" class="provider-setting-row"><Field.Label for="provider-url">服务地址 <span class="text-destructive">*</span></Field.Label><Field.Content><Input id="provider-url" bind:value={draft.url} required placeholder="https://api.example.com" /><Field.Description>填写站点根地址，自动去除 /v1、/v1beta 后缀。</Field.Description></Field.Content></Field.Field>
+        <Field.Field orientation="horizontal" class="provider-setting-row"><Field.Label for="provider-url">服务地址 <span class="text-destructive">*</span></Field.Label><Field.Content><InputGroup.Root><InputGroup.Input id="provider-url" bind:value={draft.url} oninput={() => { urlCopied = false; }} required placeholder="https://api.example.com" /><InputGroup.Addon align="inline-end"><InputGroup.Button size="icon-xs" aria-label={urlCopied ? "已复制服务地址" : "复制服务地址"} disabled={!draft.url.trim()} onclick={() => void copyServiceUrl()}>{#if urlCopied}<Check />{:else}<Copy />{/if}</InputGroup.Button></InputGroup.Addon></InputGroup.Root><Field.Description>填写站点根地址，自动去除 /v1、/v1beta 后缀。</Field.Description></Field.Content></Field.Field>
         <Field.Field orientation="horizontal" class="provider-setting-row"><Field.Label for="provider-website">主站链接</Field.Label><Field.Content><Input id="provider-website" bind:value={draft.website} placeholder="https://example.com（可选）" /></Field.Content></Field.Field>
         <ProxyField bind:value={draft.request.proxy} horizontal />
       </Field.Group>

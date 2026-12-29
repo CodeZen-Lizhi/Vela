@@ -12,6 +12,6 @@
 <SheetPrimitive.Title
 	bind:ref
 	data-slot="sheet-title"
-	class={cn("text-foreground text-lg font-semibold uppercase tracking-wider", className)}
+	class={cn("text-foreground text-lg font-semibold tracking-normal", className)}
 	{...restProps}
 />

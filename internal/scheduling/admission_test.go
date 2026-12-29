@@ -89,3 +89,25 @@ func TestAdmissionRPM(t *testing.T) {
 		}
 	})
 }
+
+// TestAdmissionProtection 验证限流冷却与熔断叠加 RPM 时仍属不可用，恢复建议取最早可用的 Key。
+func TestAdmissionProtection(t *testing.T) {
+	r, _ := runtimeClock()
+	a, b := runtimeCandidate("a", 0, 0, nil), runtimeCandidate("b", 1, 0, nil)
+	a.Key.RPMLimit = 1
+	finishRuntime(t, r, a, Outcome{RateLimited: true, RetryAfter: 10 * time.Second})
+	finishRuntime(t, r, b, Outcome{Penalty: Unavailable, RetryAfter: 90 * time.Second})
+	blocked := r.admissionFailure([]Candidate{b, a})
+	if blocked.Status != 503 || blocked.Outcome.RetryAfter != time.Minute || !errors.Is(r.UnavailableReason(a), ErrCooldown) {
+		t.Fatalf("冷却与 RPM 叠加错误: %+v", blocked)
+	}
+	ranked, blocked, waited, err := r.rankForAdmission(t.Context(), SchedulingPolicy{Strategy: FixedOrder}, Request{}, []Candidate{a, b})
+	if err != nil || len(ranked) != 0 || blocked.Status != 503 || blocked.Outcome.RetryAfter != time.Minute || waited != 0 {
+		t.Fatalf("阻断状态错误: %+v %v %v", blocked, waited, err)
+	}
+	c := runtimeCandidate("c", 2, 0, nil)
+	ranked, _, waited, err = r.rankForAdmission(t.Context(), SchedulingPolicy{Strategy: FixedOrder}, Request{}, []Candidate{a, b, c})
+	if err != nil || len(ranked) != 1 || ranked[0].Key.ID != "c" || waited != 0 {
+		t.Fatalf("未选可用目标: %+v %v %v", ranked, waited, err)
+	}
+}

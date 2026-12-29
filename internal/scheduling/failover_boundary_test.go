@@ -213,3 +213,24 @@ func TestPreHeaderUnexpectedEOFAndHandshakeTimeout(t *testing.T) {
 		t.Fatal("响应流式正文后的断流仍应保留重故障")
 	}
 }
+
+// TestRetryAdmissionKeepsUpstreamFailure 验证限流后同 Key 重试被冷却拒绝时，不覆盖真实上游错误。
+func TestRetryAdmissionKeepsUpstreamFailure(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+	a := failoverCandidate("a", upstream.URL, 0)
+	a.Provider.Request.Attempts = 2
+	ex, _ := failoverBoundaryExecutor(t, []Candidate{a})
+	req := ExecutionRequest{Request: Request{Model: "m", Protocol: "openai:chat"}, Path: "/v1/chat/completions", Body: []byte(`{"model":"m","messages":[]}`), RetrySafe: true}
+	res, err := ex.Execute(t.Context(), req, io.Discard)
+	if err == nil || err.Error() != "上游返回状态 429" || res.Attempts != 1 || res.Result.Status != 429 || res.Result.Outcome.RetryAfter != 30*time.Second {
+		t.Fatalf("真实限流被本地拒绝覆盖: %+v %v", res, err)
+	}
+	res, err = ex.Execute(t.Context(), req, io.Discard)
+	if !errors.Is(err, ErrNoCandidates) || res.Attempts != 0 || res.Result.Status != 503 || res.Result.Outcome.RetryAfter <= 0 || res.Result.Outcome.RetryAfter > 30*time.Second {
+		t.Fatalf("纯冷却未返回 503: %+v %v", res, err)
+	}
+}

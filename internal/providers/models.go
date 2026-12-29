@@ -94,7 +94,7 @@ func (s *Store) Models(ctx context.Context, providerID string) ([]ProviderModel,
 	return result, rows.Err()
 }
 
-// SaveModels 在一个事务中替换全部关联，不为新增关联配置 Key 权限；移除项通过外键清理映射和指定权限，保留项状态不变。
+// SaveModels 在一个事务中替换全部关联，按保存时的 Key 状态为新增关联授权；移除项通过外键清理映射和指定权限，保留项状态不变。
 func (s *Store) SaveModels(ctx context.Context, providerID string, draft ProviderModelsDraft) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -155,7 +155,55 @@ func (s *Store) SaveModels(ctx context.Context, providerID string, draft Provide
 			return err
 		}
 	}
+	if err = grantAddedModels(ctx, tx, providerID, draft, added); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// grantAddedModels 仅合并本次新增关联，不覆盖旧权限；指定 Key 先校验归属，重复身份只处理一次。
+func grantAddedModels(ctx context.Context, tx *sql.Tx, providerID string, draft ProviderModelsDraft, added []string) error {
+	switch draft.NewModelPermission {
+	case "", "keep":
+		return nil
+	case "selected_keys":
+		if len(draft.PermissionKeyIDs) == 0 {
+			return errors.New("请选择要授权的 Key")
+		}
+	case "all_enabled_keys":
+	default:
+		return errors.New("新增模型的 Key 权限选项无效")
+	}
+	keys, err := json.Marshal(draft.PermissionKeyIDs)
+	if err != nil {
+		return err
+	}
+	all := draft.NewModelPermission == "all_enabled_keys"
+	if !all {
+		var invalid bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM json_each(?) requested
+ WHERE NOT EXISTS (SELECT 1 FROM provider_keys WHERE provider_id=? AND id=requested.value)
+ )`, string(keys), providerID).Scan(&invalid); err != nil {
+			return err
+		}
+		if invalid {
+			return errors.New("所选 Key 不存在或不属于当前供应商，请刷新列表")
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	models, err := json.Marshal(added)
+	if err != nil {
+		return err
+	}
+	// 以当前供应商的 Key 为主表，全部模式自动覆盖新模型，无需写入指定权限表。
+	_, err = tx.ExecContext(ctx, `INSERT INTO provider_key_models(key_id,provider_id,model_id)
+ SELECT k.id,k.provider_id,m.value FROM provider_keys k CROSS JOIN json_each(?) m
+ WHERE k.provider_id=? AND k.enabled=1 AND k.all_models=0
+ AND (? OR k.id IN (SELECT value FROM json_each(?)))`, string(models), providerID, all, string(keys))
+	return err
 }
 
 // SetModelEnabled 即时修改供应商模型启停，不删除映射或 Key 权限。

@@ -16,13 +16,17 @@ type ProviderModel struct {
 	Mappings []ProviderModelMapping `json:"mappings"`
 }
 
-// ProviderModelsDraft 原子替换供应商的完整关联集合；保留项的启停、映射及权限不变，不为新增关联配置 Key 权限。
+// ProviderModelsDraft 原子替换供应商的完整关联集合；保留项的启停、映射及权限不变，新增关联按显式选择授予指定模型权限。
 type ProviderModelsDraft struct {
 	// ModelIDs 完整目标关联集合，使用统一模型的本地稳定身份。
 	ModelIDs []string `json:"modelIds"`
+	// NewModelPermission 仅用于本次新增模型，空值或 keep 保持原权限，selected_keys 指定 Key，all_enabled_keys 选择全部启用 Key。
+	NewModelPermission string `json:"newModelPermission,omitempty"`
+	// PermissionKeyIDs 仅在 selected_keys 模式使用，传入当前供应商的 Key 稳定身份。
+	PermissionKeyIDs []string `json:"permissionKeyIds,omitempty"`
 }
 
-// ProviderModelPermissions 将全部模式与指定零个独立保留；主动不选任何项保存时调用方应传 AllModels=true。
+// ProviderModelPermissions 将全部模式与指定零个独立保留；只有显式选择全部时才传 AllModels=true。
 type ProviderModelPermissions struct {
 	// AllModels 为 true 时自动覆盖当前和以后关联的模型，此时 ModelIDs 必须为空。
 	AllModels bool `json:"allModels"`

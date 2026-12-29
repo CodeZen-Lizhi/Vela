@@ -1,4 +1,6 @@
 <script lang="ts">
+  import * as Dialog from "$lib/components/ui/dialog";
+  import { needsDiscardConfirmation } from "$lib/settings/dirty";
   import { events } from "$lib/generated/mygo";
   import { isMyGo } from "mygo-runtime";
   import { onMount, tick } from "svelte";
@@ -9,11 +11,7 @@
   // 原生通知点击后定位总览，保留倍率事项的未读状态。
   onMount(() => {
     if (!isMyGo()) return;
-    return events.attentionClicked.on(async () => {
-      page = "总览";
-      await tick();
-      document.querySelector(".overview-attention")?.scrollIntoView({ block: "center" });
-    });
+    return events.attentionClicked.on(() => requestPage("总览", true));
   });
   import { applicationUpdate, observeApplicationUpdate } from "$lib/settings/application-update.svelte";
   // 应用更新状态由外壳持续同步，侧栏在未进入设置时也能发现新版本。
@@ -116,12 +114,26 @@
     toast.info(message, { id: "vela-feedback", duration: 3500 });
   }
 
+  /** 等待确认时保留原导航意图，原生通知的定位也要等用户确认后执行。 */
+  let pendingNavigation = $state<(() => void) | null>(null);
+
+  /** 所有主页面入口共用此处，确认前保持设置表单挂载。 */
+  function requestPage(target: string, focusAttention = false): void {
+    if (pendingNavigation) return;
+    const navigate = () => {
+      page = target;
+      if (focusAttention) void tick().then(() => {
+        document.querySelector(".overview-attention")?.scrollIntoView({ block: "center" });
+      });
+    };
+    if (needsDiscardConfirmation(page, target)) pendingNavigation = navigate;
+    else navigate();
+  }
+
   /** 点击“设置”进入常规并展开子分类；已在设置页时再次点击切换收起或展开。 */
   function toggleSettings(): void {
     if (page !== "设置") {
-      settingsSection = "general";
-      page = "设置";
-      settingsExpanded = true;
+      openSettings();
       return;
     }
     settingsExpanded = !settingsExpanded;
@@ -130,7 +142,7 @@
   /** 打开指定设置分类并展开侧栏；停留在设置页期间各分类保持挂载，切换分类不丢草稿。 */
   function openSettings(section: SettingsSection = "general"): void {
     settingsSection = section;
-    page = "设置";
+    requestPage("设置");
     settingsExpanded = true;
   }
 </script>
@@ -153,7 +165,7 @@
 
     </div>
     <nav aria-label="主导航" class="flex flex-col gap-1">
-      {#each navigation as item}<Hint side="right" overflowOnly={false} text={sidebarCollapsed ? item.name : undefined}>{#snippet children(hintProps0)}<Button {...mergeProps(hintProps0, { onclick: () => {page = item.name;} })}
+      {#each navigation as item}<Hint side="right" overflowOnly={false} text={sidebarCollapsed ? item.name : undefined}>{#snippet children(hintProps0)}<Button {...mergeProps(hintProps0, { onclick: () => requestPage(item.name) })}
           variant="navigation" size="navigation"
           class="nav-item"
           aria-label={item.name}
@@ -200,7 +212,7 @@
       </p>{/if}
     </header>
     <main class="app-main">
-      {#if page === "总览"}<OverviewPage {notify} navigate={(target) => { if (target === "providers") page = "供应商"; else openSettings("connection"); }} />{:else if page === "供应商"}<ProvidersPage {notify} />{:else if page === "模型"}<ModelsPage {notify} />{:else if page === "调度"}<SchedulingPage
+      {#if page === "总览"}<OverviewPage {notify} navigate={(target) => { if (target === "providers") requestPage("供应商"); else openSettings("connection"); }} />{:else if page === "供应商"}<ProvidersPage {notify} />{:else if page === "模型"}<ModelsPage {notify} />{:else if page === "调度"}<SchedulingPage
           {notify}
         />{:else if page === "使用记录"}<RecordsPage {notify} />{:else if page === "模型验证"}<VerificationPage {notify} />{:else if page === "脱敏记录"}<PrivacyStats />{:else}<SettingsPage
           section={settingsSection}
@@ -212,6 +224,18 @@
   </Resizable.PaneGroup>
   {/if}
 </div>
+<Dialog.Root open={!!pendingNavigation} onOpenChange={(open) => { if (!open) pendingNavigation = null; }}>
+  <Dialog.Content>
+    <Dialog.Header>
+      <Dialog.Title>放弃未保存的设置更改？</Dialog.Title>
+      <Dialog.Description>部分设置尚未保存，离开后这些草稿将丢失。</Dialog.Description>
+    </Dialog.Header>
+    <Dialog.Footer>
+      <Button variant="outline" onclick={() => pendingNavigation = null}>继续编辑</Button>
+      <Button variant="destructive" onclick={() => { pendingNavigation?.(); pendingNavigation = null; }}>放弃修改</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>
 <Toaster position="top-center" />
 
 </TooltipProvider>

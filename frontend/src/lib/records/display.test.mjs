@@ -66,3 +66,21 @@ test("活跃请求按身份收尾，保留页内顺序与历史行", async () =>
     assert.equal(mergeActiveRows(rows, updates, { ...q, ...filter }), null);
   }
 });
+
+/** 列表按身份汇总阻断范围，重名 Key 仍保留所属供应商，未参与准入的候选不计。 */
+test("未发上游的列表摘要区分单 Key、同供应商、多供应商及旧记录", async () => {
+  const { listTarget } = await import("./display.ts");
+  const row = { state: "local", providerName: "旧供应商", keyName: "旧 Key" };
+  const a = { providerId: "p1", providerName: "甲", keyId: "a", keyName: "主", reason: "冷却" };
+  const b = { ...a, keyId: "b", keyName: "备" };
+  const c = { ...a, providerId: "p2", providerName: "乙", keyId: "c" };
+  assert.deepEqual(listTarget(row), { providerName: "旧供应商", keyName: "旧 Key" });
+  assert.deepEqual(listTarget({ ...row, candidates: [a, { ...c, reason: "" }] }), { providerName: "甲", keyName: "主" });
+  assert.deepEqual(listTarget({ ...row, candidates: [a, b, a] }), {
+    providerName: "甲", keyName: "2 个 Key 均被跳过", hint: "甲 / 主、甲 / 备",
+  });
+  assert.deepEqual(listTarget({ ...row, candidates: [a, b, c] }), {
+    providerName: "2 个供应商均不可用", keyName: "3 个 Key 均被跳过", hint: "甲 / 主、甲 / 备、乙 / 主",
+  });
+  assert.deepEqual(listTarget({ ...row, state: "failed", candidates: [a, b, c] }), { providerName: "旧供应商", keyName: "旧 Key" });
+});

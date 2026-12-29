@@ -37,7 +37,7 @@
     type CatalogEntry,
     type Pricing,
   } from "$lib/generated/mygo";
-  import { kinds, dateLabel, modelInitial } from "./display";
+  import { kinds, dateLabel, modelInitial, tokens } from "./display";
   /** 手动同步结果复用应用外壳的通知，后台检查不弹通知。 */
   let { notify }: { notify: (message: string) => void } = $props();
   /** 点击关联时冻结待比较的模型和来源快照，由服务端校验版本。 */
@@ -480,7 +480,7 @@
                     initial={modelInitial(model.name, brand(model), !model.providerId)} />
                   <div class="model-identity-copy">
                     <div class="flex min-w-0 items-center gap-2">
-                      <strong>{model.name}</strong>
+                      <Hint overflowOnly text={model.name}>{#snippet children(props)}<strong {...props} class="min-w-0 truncate">{model.name}</strong>{/snippet}</Hint>
                       {#if model.catalogMatch && !model.matchIgnored}
                         <Button variant="live" size="xs" disabled={busy} title="在线目录已收录此模型，点击查看价格及模型信息差异" onclick={() => (linking = model)}>可关联</Button>
                       {/if}
@@ -497,10 +497,14 @@
                           />{/if}
                       </Button>
                     </div>
+                    <Hint overflowOnly text={model.family}>{#snippet children(props)}<small {...props} class="block truncate text-muted-foreground">系列 {model.family || "未知"}</small>{/snippet}</Hint>
                   </div>
                 </div>
               </Table.Cell><Table.Cell class="model-capability-cell"
-                ><ModelCapabilities values={model.capabilities} /></Table.Cell
+                ><ModelCapabilities values={model.capabilities} />
+                <small class="mt-1 block truncate text-muted-foreground" title={model.context > 0 ? `${model.context} Token` : undefined}>
+                  {kinds[model.kind] ?? model.kind} · 上下文 {model.context > 0 ? tokens(model.context) : "未知"}
+                </small></Table.Cell
               ><Table.Cell class="model-price-cell" data-align="number"
                 ><PriceSummary
                   pricing={model.pricing}

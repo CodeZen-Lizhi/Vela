@@ -71,3 +71,41 @@ export function unavailable(
       : "")
   );
 }
+
+/** 按已核实的上游诊断提供中文解释，未知诊断原样保留。 */
+export function diagnosis(reason: string): string {
+  if (reason === "Upstream timeout" || reason === "context deadline exceeded")
+    return "等待上游响应超时。";
+  if (reason === "Scoring failed. Check that the reference bank and detector files are valid.")
+    return "评分失败，请检查参考库与检测器文件是否有效。";
+  if (reason === "Each input round must contain one to three outputs with text and a positive integer expected_count.")
+    return "每轮需提供 1 至 3 条含文本的回答，预期数字个数须为正整数。";
+  if (
+    reason ===
+    "Confidence is a closed-set probability within the reference bank."
+  )
+    return "置信度表示当前参考库候选集合内的相对可能性，不能视为模型身份真实性概率。";
+  if (
+    reason ===
+    "The confidence calibration does not match this detector. Confidence is unavailable."
+  )
+    return "置信度校准数据与当前检测器不匹配，无法提供有效置信度。";
+  if (
+    reason ===
+    "Consecutive numbers change differently from the language-model replies in the reference bank. Program-generated, sorted or shuffled numbers often do this. No ranking was produced."
+  )
+    return "回答中的相邻数字变化模式与参考库中的模型回答不同，可能呈现程序生成、排序或打乱数字的特征，本轮未生成排名。";
+  const partial = reason.match(
+    /^Ranked (\d+) valid samples?\. Confidence requires three valid samples\.$/,
+  );
+  if (partial)
+    return `已根据 ${partial[1]} 条有效样本生成候选排名；计算置信度需要完整的 3 条有效样本。`;
+  const insufficient = reason.match(
+    /^Received (\d+)\/3 valid samples\. Three valid samples are required\.$/,
+  );
+  if (insufficient)
+    return `本轮仅收到 ${insufficient[1]} / 3 条有效样本，未满足评分所需的 3 条有效样本。`;
+  const numbers = reason.match(/^Too few valid numbers: (\d+); need at least (\d+)\.$/);
+  if (numbers) return `仅收到 ${numbers[1]} 个有效数字，至少需要 ${numbers[2]} 个。`;
+  return reason || "未提供额外诊断说明";
+}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Badge } from "$lib/components/ui/badge";
   import type { Pricing, Rate } from "$lib/generated/mygo";
-  import { money, rateNames, unitLabel, modeLabel } from "./display";
+  import { money, priceBasis, modeLabel } from "./display";
   /** 模型行展示标准主价，缓存和分时等完整规则保留在详情中。 */
   let {
     pricing,
@@ -57,9 +57,7 @@
       >{/if}
   </div>
   {#if rates.length}<p class="price-basis">
-      {pricing.schedules.length ? pricing.baseline || "基础价" : "标准价"} · {rates.map((r) => rateNames[r.key]).join(" / ")} · {unitLabel(
-        rates[0]?.unit ?? "",
-      ).replace("美元 / ", "")}
+      {pricing.schedules.length ? pricing.baseline || "基础价" : "标准价"} · {priceBasis(rates)}
     </p>{/if}
   <div class="price-traits">
     {#if pricing.base.some((r) => r.key.startsWith("cache_"))}<Badge variant="positive">缓存价</Badge>{/if}

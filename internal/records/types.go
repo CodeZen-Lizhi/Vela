@@ -128,6 +128,8 @@ type Attempt struct {
 	Status         int   `json:"status"`
 	StartedAt      int64 `json:"startedAt"`
 	DurationMillis int64 `json:"durationMillis"`
+	// Delivered 表示流式有效内容已经写出，后续断流仍保留此次交付事实。
+	Delivered bool `json:"delivered,omitempty"`
 	// FirstByteMillis 未收到正文时为 nil；Error 只包含传输或执行错误，原始错误正文见 Payload。
 	FirstByteMillis *int64 `json:"firstByteMillis"`
 	Error           string `json:"error"`

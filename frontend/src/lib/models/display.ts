@@ -99,3 +99,20 @@ export function newRate(key = "input"): Rate {
 export function modeLabel(name: string): string {
   return ({ fast: "Fast", priority: "Priority", ultrafast: "UltraFast" } as Record<string, string>)[name] ?? name;
 }
+
+/** Token 上限使用紧凑单位，未知值由调用处明确展示。 */
+export function tokens(value: number): string {
+  return value >= 1_000_000
+    ? `${Number((value / 1_000_000).toFixed(2))}M`
+    : value >= 1000
+      ? `${Number((value / 1000).toFixed(2))}K`
+      : String(value);
+}
+
+/** Token 单价共用单位，按次、图片和视频维度已含单位，混合时分别说明。 */
+export function priceBasis(rates: Rate[]): string {
+  const names = rates.map((r) => rateNames[r.key] ?? r.key);
+  const unit = unitLabel("million_tokens").replace("美元 / ", "");
+  if (rates.every((r) => r.unit === "million_tokens")) return names.join(" / ") + " · " + unit;
+  return rates.map((r, i) => r.unit === "million_tokens" ? `${names[i]}（${unit}）` : names[i]).join(" / ");
+}

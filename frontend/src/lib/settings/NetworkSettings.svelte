@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { registerDraft } from "./dirty";
   import * as Alert from "$lib/components/ui/alert";
   import { onMount } from "svelte";
   import { Button } from "$lib/components/ui/button";
@@ -93,6 +94,7 @@
   onMount(() => {
     void load();
   });
+  $effect(() => registerDraft(() => loaded && changed));
 </script>
 
 <section class="settings-card" aria-labelledby="global-proxy-title">

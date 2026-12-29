@@ -147,9 +147,14 @@
     <p class="text-sm text-muted-foreground">正在读取供应商顺序…</p>
   {/if}
 
-  <p class="settings-note">
-    调度策略已保存在本机；网关接入后按此策略调度。
-  </p>
+  {#if desktop && !loadError}
+    <p class="settings-note" aria-live="polite">
+      {#if saveError}本次修改未生效，当前仍使用原调度策略。
+      {:else if pending !== null}正在保存调度策略…
+      {:else if saved === null}正在读取本机调度策略…
+      {:else}调度策略已保存在本机，对之后新开始的请求立即生效。{/if}
+    </p>
+  {/if}
   </div>
 </div>
 

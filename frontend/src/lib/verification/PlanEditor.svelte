@@ -169,8 +169,9 @@
     if (incomplete) {
       const row = lines.indexOf(incomplete) + 1;
       validation = `请补齐第 ${row} 行的模型、Key 和请求协议，或移除该行。`;
-      const field = !incomplete.modelId ? "模型" : !incomplete.keyId ? "Key" : "请求协议";
-      form.querySelector<HTMLButtonElement>(`[aria-label="第 ${row} 行 ${field}"]`)?.focus();
+      const targetLabel = !incomplete.modelId ? `第 ${row} 行模型`
+        : !incomplete.keyId ? `第 ${row} 行 Key` : `第 ${row} 行请求协议`;
+      form.querySelector<HTMLButtonElement>(`[aria-label="${targetLabel}"]`)?.focus();
       return;
     }
     const identities = configured.map(

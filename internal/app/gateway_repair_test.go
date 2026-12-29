@@ -299,6 +299,9 @@ func TestGatewayCommittedFailureEvent(t *testing.T) {
 	if err != nil || record.State != "failed" || record.Client.ResponseBody == "" || !strings.Contains(record.Client.ResponseBody, "upstream_stream_error") {
 		t.Fatalf("客户端错误事件未入记录: %+v %v", record, err)
 	}
+	if record.FirstByteMillis == nil || record.Usage != nil || record.Cost != nil || record.OutputRate != nil {
+		t.Fatal("已交付部分正文但缺终态用量，应只保留首字")
+	}
 }
 
 // TestGatewayInteractionOwnership 验证 model/agent、原生 SSE 与后续请求的原 Key 绑定。

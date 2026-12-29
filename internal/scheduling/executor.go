@@ -151,6 +151,7 @@ func (e *Executor) ResetHealth(ctx context.Context, keyID, version string) error
 }
 
 // Execute 按一次配置快照完成选路、有限重试和故障转移；流式空闲由实际读取判断，写出结果后绝不重放。
+// 已执行时保留最后一次真实上游结果，之后的本地跳过仅写入候选诊断。
 func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Writer) (result ExecutionResult, executionErr error) {
 	var finish func(error) error
 	var restore *privacy.Writer
@@ -292,7 +293,7 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 	}
 	for _, c := range allCandidates {
 		if reason := e.Runtime.UnavailableReason(c); reason != nil {
-			if err := records.Skipped(ctx, records.Target{ProviderID: c.Provider.ID, ProviderName: c.Provider.Name, KeyID: c.Key.ID, KeyName: c.Key.Name, Multiplier: c.Key.Multiplier}, c.CredentialVersion, reason.Error(), errors.Is(reason, ErrCircuit), recordProtection(e.Runtime.Health(c.Key.ID, c.CredentialVersion))); err != nil {
+			if err := e.recordAdmissionSkip(ctx, c, reason); err != nil {
 				return result, err
 			}
 		}
@@ -311,7 +312,9 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 			}
 			secret, checkErr := e.Source.Credential(ctx, c, req)
 			if checkErr != nil {
-				lastErr = checkErr
+				if result.Attempts == 0 {
+					lastErr = checkErr
+				}
 				if recordErr := records.Skipped(ctx, records.Target{ProviderID: c.Provider.ID, ProviderName: c.Provider.Name, KeyID: c.Key.ID, KeyName: c.Key.Name, Multiplier: c.Key.Multiplier}, c.CredentialVersion, "候选配置或凭据已失效", false, records.Protection{}); recordErr != nil {
 					return result, recordErr
 				}
@@ -336,8 +339,10 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 					}
 				}
 				if acquireErr != nil {
-					lastErr = acquireErr
-					if recordErr := records.Skipped(ctx, records.Target{ProviderID: c.Provider.ID, ProviderName: c.Provider.Name, KeyID: c.Key.ID, KeyName: c.Key.Name, Multiplier: c.Key.Multiplier}, c.CredentialVersion, acquireErr.Error(), errors.Is(acquireErr, ErrCircuit), recordProtection(e.Runtime.Health(c.Key.ID, c.CredentialVersion))); recordErr != nil {
+					if result.Attempts == 0 {
+						lastErr = acquireErr
+					}
+					if recordErr := e.recordAdmissionSkip(ctx, c, acquireErr); recordErr != nil {
 						return result, recordErr
 					}
 					break
@@ -404,6 +409,13 @@ func (e *Executor) Execute(ctx context.Context, req ExecutionRequest, w io.Write
 		result.Result = e.Runtime.admissionFailure(allCandidates)
 	}
 	return result, lastErr
+}
+
+// recordAdmissionSkip 保存准入原因；冷却与熔断重叠时，仍按实际熔断状态关联触发请求。
+func (e *Executor) recordAdmissionSkip(ctx context.Context, c Candidate, reason error) error {
+	health := e.Runtime.Health(c.Key.ID, c.CredentialVersion)
+	target := records.Target{ProviderID: c.Provider.ID, ProviderName: c.Provider.Name, KeyID: c.Key.ID, KeyName: c.Key.Name, Multiplier: c.Key.Multiplier}
+	return records.Skipped(ctx, target, c.CredentialVersion, reason.Error(), health.CircuitOpen, recordProtection(health))
 }
 
 // requestTransport 为实际客户端连接标注传输方式，WebSocket 不冒充 HTTP 流式。

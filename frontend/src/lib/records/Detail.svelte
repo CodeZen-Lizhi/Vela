@@ -158,7 +158,7 @@
       {#if loading && !record}<p role="status">正在读取请求详情…</p>{/if}
       {#if record}
         <section class="record-detail-metrics" aria-label="费用与性能概览">
-          <Card.Root size="sm"><Card.Content><span>总费用</span><strong class="text-parameter">{money(record.cost)}</strong></Card.Content></Card.Root>
+          <Card.Root size="sm"><Card.Content><span>总费用</span><strong class="text-parameter">{record.state === "local" ? "—" : money(record.cost)}</strong></Card.Content></Card.Root>
           <Card.Root size="sm"><Card.Content><span>总耗时</span><strong>{duration(elapsed)}</strong></Card.Content></Card.Root>
           <Card.Root size="sm"><Card.Content><span>{record.usage?.unit ? "计费数量" : "输出 Token"}</span><strong>{record.usage?.unit ? `${number(record.usage.quantity)} ${record.usage.unit === "image" ? "张" : "秒"}` : compact(record.usage?.output)}</strong></Card.Content></Card.Root>
           <Card.Root size="sm"><Card.Content><span>输出速度</span><strong>{record.outputRate == null ? "—" : `${compact(record.outputRate)} TPS`}</strong></Card.Content></Card.Root>

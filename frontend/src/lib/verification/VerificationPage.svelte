@@ -21,6 +21,7 @@
   import { Badge } from "$lib/components/ui/badge";
   import { Switch } from "$lib/components/ui/switch";
   import * as InputGroup from "$lib/components/ui/input-group";
+  import * as Sheet from "$lib/components/ui/sheet";
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Table from "$lib/components/ui/table";
   import Choice from "$lib/providers/Choice.svelte";
@@ -39,6 +40,7 @@
   import VerificationActivity from "./VerificationActivity.svelte";
   import {
     conclusions,
+    diagnosis,
     effort,
     probability,
     time,
@@ -275,7 +277,7 @@
       {error}<Button variant="ghost" size="sm" onclick={load}>重新读取</Button>
     </Alert.Description></Alert.Root>{/if}
     <div class="v-toolbar">
-        <Tabs.List aria-label="模型验证视图">
+        <Tabs.List class="items-stretch border-b-0" aria-label="模型验证视图">
           <Tabs.Trigger value="results">验证结果 <span>{scopedReports.length}</span></Tabs.Trigger>
           <Tabs.Trigger value="plans">检测计划 <span>{scopedPlans.length}</span></Tabs.Trigger>
         </Tabs.List>
@@ -333,7 +335,8 @@
     {#if snapshot?.progress.error}<Alert.Root variant="inline-error"><Alert.Description>
         任务结束：{snapshot.progress.error}
       </Alert.Description></Alert.Root>{/if}
-    <Tabs.Content value={tab} class="list-scroll" aria-label={tab === "results" ? "验证结果列表内容" : "检测计划列表内容"}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <Tabs.Content tabindex={0} value={tab} class="list-scroll" aria-label={tab === "results" ? "验证结果列表内容" : "检测计划列表内容"}>
     <div use:tableLayout={{columns: tab === "results" ? verificationColumns : verificationPlanColumns, identity: JSON.stringify([tab, snapshot?.reports.map(report => [report.id, report.target.providerName, report.target.modelName, report.target.requestModel, report.target.keyName]), snapshot?.plans.map(plan => plan.providerId)]), ready: !loading}}>
     {#if loading}<Empty.Root role="status">
         正在读取本地验证数据…
@@ -370,15 +373,18 @@
                 {#if reason}<small class="text-destructive">{reason}</small
                   >{/if}</Table.Cell
               ><Table.Cell
-                ><Badge
-                  variant={report.conclusion === "difference"
-                    ? "destructive"
-                    : "secondary"}
-                  >{conclusions[report.conclusion] ??
-                    conclusions.insufficient}</Badge
-                >{#if report.state !== "complete"}<small
-                    >{report.state === "cancelled" ? "已取消" : "执行失败"} · {report.reason}</small
-                  >{/if}</Table.Cell
+                >
+                {#if report.state === "cancelled"}
+                  <Badge variant="secondary">已取消</Badge>
+                {:else if report.state === "failed"}
+                  <Badge variant="negative">执行失败</Badge>
+                  <small>{diagnosis(report.reason)}</small>
+                {:else}
+                  <Badge variant={report.conclusion === "difference" ? "destructive" : "secondary"}>
+                    {conclusions[report.conclusion] ?? conclusions.insufficient}
+                  </Badge>
+                {/if}
+              </Table.Cell
               ><Table.Cell data-align="number"
                 ><strong>{probability(report.candidates[0]?.probability)}</strong></Table.Cell
               ><Table.Cell>{time(report.time)}</Table.Cell><Table.Cell data-align="control"
@@ -495,17 +501,17 @@
       />{/if}</Dialog.Content
   ></Dialog.Root
 >
-<Dialog.Root
+<Sheet.Root
   open={!!selectedReport}
   onOpenChange={(value) => {
     if (!value) reportID = "";
   }}
-  ><Dialog.Content class="flex max-h-[86dvh] w-[calc(100vw-48px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(920px,88vw)]"
+  ><Sheet.Content side="right" class="data-[side=right]:w-[min(960px,80vw)] data-[side=right]:sm:max-w-none gap-0 overflow-hidden p-0"
     >{#if selectedReport}{#key `${selectedReport.id}:${selectedReport.time}`}<Report
           report={selectedReport}
         />{/key}{/if}
-    <Dialog.Footer class="shrink-0 border-t px-6 py-3.5">
+    <Sheet.Footer class="flex-row justify-end shrink-0 border-t px-6 py-3.5">
       <Button variant="outline" onclick={() => (reportID = "")}>关闭</Button>
-    </Dialog.Footer></Dialog.Content
-  ></Dialog.Root
+    </Sheet.Footer></Sheet.Content
+  ></Sheet.Root
 >

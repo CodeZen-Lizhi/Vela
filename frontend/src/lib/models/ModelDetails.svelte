@@ -10,6 +10,7 @@
   import ModePrices from "./ModePrices.svelte";
   import {
     dateLabel,
+    tokens,
     modeLabel,
     money,
     kinds,
@@ -27,14 +28,6 @@
   /** 生效星期使用与后端相同的周日到周六顺序。 */
   const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
-  /** Token 上限使用紧凑单位，未知值由调用处明确展示。 */
-  function tokens(value: number): string {
-    return value >= 1_000_000
-      ? `${Number((value / 1_000_000).toFixed(2))}M`
-      : value >= 1000
-        ? `${Number((value / 1000).toFixed(2))}K`
-        : String(value);
-  }
   /** 阶梯下界不包含，上界包含；最后一档没有上界。 */
   function tierRange(tiers: Tier[], index: number): string {
     const lower = tiers[index]!.above;
@@ -101,13 +94,9 @@
     </div>
     <div>
       <dt>上下文</dt>
-      <dd>
-        {model.context ? tokens(model.context) : "未知"}
+      <dd title={model.context > 0 ? `${model.context} Token` : undefined}>
+        {model.context > 0 ? tokens(model.context) : "未知"}
       </dd>
-    </div>
-    <div>
-      <dt>最大输出</dt>
-      <dd>未知</dd>
     </div>
     <div>
       <dt>价格来源</dt>

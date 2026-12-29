@@ -178,7 +178,7 @@ func TestModelPermissionModesAndValidation(t *testing.T) {
 	expectError(t, s.SaveModelPermissions(ctx, f.keys[0], ProviderModelPermissions{AllModels: true, ModelIDs: f.ids[:1]}), "同时指定")
 	expectError(t, s.SaveModelPermissions(ctx, f.keys[0], ProviderModelPermissions{ModelIDs: []string{f.ids[0], f.ids[0]}}), "重复")
 	assertModelPermissions(t, s, f.keys[0], false)
-	// 新关联的权限只通过独立入口设置，保存后必须能重新读取。
+	// 通过独立入口设置新关联的权限，保存后必须能重新读取。
 	if err := s.SaveModelPermissions(ctx, f.keys[0], ProviderModelPermissions{ModelIDs: f.ids[:2]}); err != nil {
 		t.Fatal(err)
 	}
@@ -382,5 +382,94 @@ func TestResolveModelRequestName(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestGrantAddedModels 验证三种授权只作用于新增关联和启用的指定模式 Key，重复提交不补发旧权限。
+func TestGrantAddedModels(t *testing.T) {
+	for _, mode := range []string{"keep", "selected_keys", "all_enabled_keys"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newModelFixture(t)
+			ctx, s := t.Context(), f.store
+			if err := s.SaveModels(ctx, f.provider, ProviderModelsDraft{ModelIDs: f.ids[:2]}); err != nil {
+				t.Fatal(err)
+			}
+			disabled, err := s.CreateKey(ctx, f.provider, keyDraft("停用", "", 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.SetKeyEnabled(ctx, disabled.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			for i, id := range []string{f.keys[0], f.keys[1], disabled.ID} {
+				p := ProviderModelPermissions{}
+				if i == 0 {
+					p.ModelIDs = f.ids[:2]
+				}
+				if err = s.SaveModelPermissions(ctx, id, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d := ProviderModelsDraft{ModelIDs: f.ids[1:], NewModelPermission: mode}
+			if mode == "selected_keys" {
+				d.PermissionKeyIDs = []string{f.keys[0], f.keys[0], disabled.ID, f.keys[2]}
+			}
+			if err = s.SaveModels(ctx, f.provider, d); err != nil {
+				t.Fatal(err)
+			}
+			// 同一批关联已存在，再选全部启用也不能给原有模型追加权限。
+			if err = s.SaveModels(ctx, f.provider, ProviderModelsDraft{ModelIDs: f.ids[1:], NewModelPermission: "all_enabled_keys"}); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "keep" {
+				assertModelPermissions(t, s, f.keys[0], false, f.ids[1])
+			} else {
+				assertModelPermissions(t, s, f.keys[0], false, f.ids[1], f.ids[2])
+			}
+			if mode == "all_enabled_keys" {
+				assertModelPermissions(t, s, f.keys[1], false, f.ids[2])
+			} else {
+				assertModelPermissions(t, s, f.keys[1], false)
+			}
+			assertModelPermissions(t, s, disabled.ID, false)
+			assertModelPermissions(t, s, f.keys[2], true)
+		})
+	}
+}
+
+// TestGrantAddedModelsRollback 验证跨供应商或失效 Key 使新增、移除、映射清理及授权全部回滚。
+func TestGrantAddedModelsRollback(t *testing.T) {
+	f := newModelFixture(t)
+	ctx, s := t.Context(), f.store
+	other, err := s.Create(ctx, validDraft("其他供应商"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.CreateKey(ctx, other.ID, keyDraft("其他 Key", "", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveModels(ctx, f.provider, ProviderModelsDraft{ModelIDs: f.ids[:1]}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveModelPermissions(ctx, f.keys[0], ProviderModelPermissions{ModelIDs: f.ids[:1]}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SaveMappings(ctx, f.provider, []ProviderModelMappingsDraft{{ModelID: f.ids[0], Mappings: []ProviderModelMapping{{RequestName: "原始映射"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Models(ctx, f.provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range [][]string{nil, {f.keys[0], key.ID}, {f.keys[0], "missing"}} {
+		if err = s.SaveModels(ctx, f.provider, ProviderModelsDraft{ModelIDs: f.ids[1:], NewModelPermission: "selected_keys", PermissionKeyIDs: ids}); err == nil {
+			t.Fatalf("错误授权未拒绝: %v", ids)
+		}
+		after, err := s.Models(ctx, f.provider)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatalf("关联或映射未回滚: %v %v", after, err)
+		}
+		assertModelPermissions(t, s, f.keys[0], false, f.ids[0])
 	}
 }

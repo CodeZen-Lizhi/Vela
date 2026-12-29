@@ -84,19 +84,20 @@ func (s *keyState) unavailable(c Candidate, now time.Time) error {
 		i++
 	}
 	s.usage.admitted = s.usage.admitted[i:]
+	// 即使瞬时容量恢复，冷却或熔断期间也不能出站，优先按不可用返回 503。
+	if now.Before(s.health.CooldownUntil) {
+		return ErrCooldown
+	}
+	if s.health.CircuitOpen && now.Before(s.health.NextProbe) {
+		return ErrCircuit
+	}
 	if c.Key.ConcurrencyLimit > 0 && s.usage.inflight >= c.Key.ConcurrencyLimit {
 		return ErrConcurrency
 	}
 	if c.Key.RPMLimit > 0 && len(s.usage.admitted) >= c.Key.RPMLimit {
 		return ErrRPM
 	}
-	if now.Before(s.health.CooldownUntil) {
-		return ErrCooldown
-	}
 	if s.probe != nil {
-		return ErrCircuit
-	}
-	if s.health.CircuitOpen && now.Before(s.health.NextProbe) {
 		return ErrCircuit
 	}
 	return nil

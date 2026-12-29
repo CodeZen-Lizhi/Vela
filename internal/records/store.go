@@ -75,9 +75,8 @@ type session struct {
 	writeErr error
 	// clientOutput 保存实际提交给客户端的文本，随逻辑请求释放。
 	clientOutput *responseWriter
-	// deliveredAttempt 为已向客户端写出正文的当前出站尝试序号，零表示尚未交付；用于区分未输出的失败尝试与真实消耗。
-	deliveredAttempt int
-	payloads         map[int]Payload
+	// payloads 按尝试序号暂存正文，零号为客户端。
+	payloads map[int]Payload
 }
 
 // sessionKey、targetKey 是私有 context 键，防止调用方伪造请求记录。
@@ -198,8 +197,46 @@ func HasSession(ctx context.Context) bool {
 	return run != nil
 }
 
+// Reject 保存前置拒绝。未认证输入中的身份、请求头和正文须在首次写库前清除凭据，不把未知调用名注册为模型。
+func (s *Store) Reject(ctx context.Context, in Input, message string, credentials ...string) error {
+	secrets := append(headerSecrets(in.Headers), credentials...)
+	clean := func(text string) string {
+		for _, secret := range secrets {
+			text = redact(text, secret)
+		}
+		return text
+	}
+	in.ModelID = clean(in.ModelID)
+	in.Path = clean(in.Path)
+	in.Headers = in.Headers.Clone()
+	for name, values := range in.Headers {
+		if sensitiveKey(name) {
+			in.Headers.Set(name, "[REDACTED]")
+			continue
+		}
+		for i, value := range values {
+			values[i] = clean(value)
+		}
+	}
+	body := clean(sanitize(string(in.Body), secrets))
+	if in.Scrub != nil {
+		body = in.Scrub(body)
+	}
+	in.Body = []byte(body)
+	_, finish, err := s.begin(ctx, in, true)
+	if err != nil {
+		return err
+	}
+	return finish(errors.New(clean(message)))
+}
+
 // Begin 在出站前保存进行中请求和开始时价格，失败时拒绝继续产生不可记录的调用。
 func (s *Store) Begin(ctx context.Context, in Input) (context.Context, func(error) error, error) {
+	return s.begin(ctx, in, false)
+}
+
+// begin 初始化请求快照，前置拒绝仅使用已查到的目录身份参与筛选。
+func (s *Store) begin(ctx context.Context, in Input, rejected bool) (context.Context, func(error) error, error) {
 	var key [16]byte
 	if _, err := rand.Read(key[:]); err != nil {
 		return ctx, nil, err
@@ -230,6 +267,8 @@ func (s *Store) Begin(ctx context.Context, in Input) (context.Context, func(erro
 		r.Pricing = m.Pricing
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return ctx, nil, err
+	} else if rejected {
+		r.ModelID = ""
 	}
 	var body map[string]any
 	_ = json.Unmarshal(in.Body, &body)
@@ -436,11 +475,11 @@ func (s *session) finish(cause error) error {
 	return nil
 }
 
-// refreshOutputRate 按当前总用量和首字重算输出速度；缺有效分母时清空旧值，避免重算后残留旧速率。
-// 调用方须已持有 s.mu 且逻辑记录已结束。
+// refreshOutputRate 仅按成功终态总用量和首字重算输出速度；缺有效分母时清空旧值，避免重算后残留旧速率。
+// 逻辑请求和 Key 尝试共用计算规则，调用方须独占当前记录。
 func (r *Record) refreshOutputRate() {
 	r.OutputRate = nil
-	if r.Usage == nil || r.FirstByteMillis == nil || r.Usage.Output <= 0 || r.DurationMillis <= 0 {
+	if r.State != "success" || r.Usage == nil || r.FirstByteMillis == nil || r.Usage.Output <= 0 || r.DurationMillis <= 0 {
 		return
 	}
 	duration := r.DurationMillis

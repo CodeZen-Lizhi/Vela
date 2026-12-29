@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -82,11 +83,11 @@ func TestOverviewHTTPSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot, logical, keys := overviewSums(t, s)
-	// 逻辑总账只汇总成功响应的尝试（120 Token）；500 失败分项仅保留在尝试详情与 Key 累计（240 Token）。
+	// 逻辑总账只汇总成功响应的尝试（120 Token）；500 失败分项仅保留在尝试详情与 Key 累计（240 Token），错误正文不作为性能样本。
 	if logical.Requests != 1 || logical.Success != 1 || logical.Failed != 0 || logical.DetailsKnown != 1 || logical.Tokens != 120 || logical.Input != 60 || logical.Cached != 40 || logical.Cost != 0 || math.Abs(logical.StandardCost-0.0003) > 1e-12 || logical.UnknownStandard != 0 {
 		t.Fatalf("逻辑汇总错误: %+v", logical)
 	}
-	if keys.Requests != 2 || keys.Success != 1 || keys.Failed != 1 || keys.Tokens != 240 || keys.FirstByteCount != 2 || logical.FirstByteCount != 1 || keys.Cost != 0 || math.Abs(keys.StandardCost-0.0006) > 1e-12 {
+	if keys.Requests != 2 || keys.Success != 1 || keys.Failed != 1 || keys.Tokens != 240 || keys.FirstByteCount != 1 || logical.FirstByteCount != 1 || keys.Cost != 0 || math.Abs(keys.StandardCost-0.0006) > 1e-12 {
 		t.Fatalf("Key 消耗错误: %+v", keys)
 	}
 	if snapshot.Timezone != "+05:30" || snapshot.FirstDay != "2026-11-13" {
@@ -313,5 +314,60 @@ func TestOverviewScopedReads(t *testing.T) {
 	}
 	if got := heatmap.Rows[2].Metrics; got.Requests != 4 || got.Tokens != 12 || got.StandardCost != 2 {
 		t.Fatalf("热力图今日指标=%+v", got)
+	}
+}
+
+// TestLocalSettlementTotals 验证未发上游记录可以按状态隐藏费用，且不增加未知用量或费用。
+func TestLocalSettlementTotals(t *testing.T) {
+	s, _ := fixture(t)
+	ctx := context.Background()
+	_, finish, err := s.Begin(ctx, Input{ModelID: "m1", Protocol: "chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = finish(errors.New("没有可用的调度候选")); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Query(ctx, Query{})
+	if err != nil || len(page.Records) != 1 || page.Summary.UnknownUsage != 0 || page.Summary.UnknownCost != 0 {
+		t.Fatal(page.Summary, err)
+	}
+	r := page.Records[0]
+	if r.State != "local" || len(r.Attempts) != 0 || r.Usage != nil || r.Cost == nil || *r.Cost != 0 {
+		t.Fatalf("未发上游结算错误: %+v", r)
+	}
+	_, logical, keys := overviewSums(t, s)
+	if logical.Requests != 1 || logical.UnknownCost != 0 || logical.UnknownUsage != 0 || logical.UnknownStandard != 0 || keys.Requests != 0 {
+		t.Fatal(logical, keys)
+	}
+	totals, err := s.Totals(ctx, Query{})
+	if err != nil || len(totals) != 1 || totals[0].UnknownCost != 0 || totals[0].UnknownUsage != 0 {
+		t.Fatal(totals, err)
+	}
+}
+
+// TestRejectedVerificationSettlement 验证 HTTP 200 但未通过采样算法时保留尝试事实，排除逻辑消耗和性能样本。
+func TestRejectedVerificationSettlement(t *testing.T) {
+	s, _ := fixture(t)
+	ctx, finish, err := s.Begin(t.Context(), Input{ModelID: "m1", Source: "verification", Protocol: "openai:chat", Stream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := WithTarget(ctx, Target{ProviderID: "p1", KeyID: "k1", Multiplier: ptrF(1)})
+	attemptB(ctx, target, "data: {\"choices\":[{\"delta\":{\"content\":\"1\"}}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n", nil)
+	if err = finish(errors.New("Too few valid numbers: 1")); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Query(ctx, Query{})
+	if err != nil || len(page.Records) != 1 {
+		t.Fatal(err)
+	}
+	r := page.Records[0]
+	if r.State != "failed" || len(r.Attempts) != 1 || r.Attempts[0].Status != 200 || r.Usage != nil || r.Cost != nil || r.StandardCost != nil || r.FirstByteMillis != nil || r.OutputRate != nil {
+		t.Fatalf("采样失败误计入总账: %+v", r)
+	}
+	_, logical, keys := overviewSums(t, s)
+	if logical.Tokens != 0 || logical.Cost != 0 || logical.FirstByteCount != 0 || logical.OutputRateCount != 0 || keys.Tokens != 17 || keys.FirstByteCount != 0 || keys.OutputRateCount != 0 {
+		t.Fatal(logical, keys)
 	}
 }

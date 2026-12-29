@@ -243,7 +243,7 @@
         <Table.Cell role="cell" data-label="健康"><Badge variant={row.health.state === "normal" ? "positive" : row.health.state === "abnormal" || row.health.state === "circuit" ? "negative" : row.health.state === "degraded" ? "warning" : "neutral"}>{#if row.health.state === "circuit"}<ShieldAlert aria-hidden="true" />{/if}{({normal:"正常",degraded:"降级",abnormal:"异常",circuit:"熔断",unavailable:"不可用"})[row.health.state]}</Badge></Table.Cell>
         <Table.Cell role="cell" data-label="模型验证"><Hint overflowOnly text={verificationSummary(provider.id)}>{#snippet children(hintProps8)}<span {...hintProps8} class="block truncate text-[11px] text-muted-foreground">{verificationSummary(provider.id)}</span>{/snippet}</Hint>{#if verificationTime(provider.id)}<Hint overflowOnly text={verificationTime(provider.id)}>{#snippet children(hintProps7)}<small {...hintProps7} class="block truncate text-[10px] text-muted-foreground" >{verificationTime(provider.id)}</small>{/snippet}</Hint>{/if}</Table.Cell>
         <Table.Cell role="cell" data-label="状态" data-align="control"><Switch checked={provider.enabled} disabled={busy} aria-label={`${provider.enabled?"停用":"启用"}供应商 ${provider.name}`} onCheckedChange={(value)=>setEnabled(provider,value)}/></Table.Cell>
-        <Table.Cell role="cell" data-label="操作" data-align="control"><div class="provider-actions provider-row-actions"><Button onclick={()=>detailID=provider.id} variant="ghost" size="row-action" aria-label={`管理 ${provider.name}`}  ><SlidersHorizontal/></Button><Button onclick={()=>{editing=provider;formError="";editorOpen=true;}} variant="ghost" size="row-action" aria-label={`编辑 ${provider.name}`}  ><Pencil/></Button><Button onclick={()=>accountProvider=provider} variant="ghost" size="row-action" aria-label={`${provider.name} 账户与同步`}  ><Wallet/></Button><Button onclick={()=>{deleting=provider;formError="";}} variant="ghost" size="row-action" aria-label={`删除 ${provider.name}`}  ><Trash2/></Button></div></Table.Cell>
+        <Table.Cell role="cell" data-label="操作" data-align="control"><div class="provider-actions provider-row-actions"><Button onclick={()=>detailID=provider.id} variant="ghost" size="row-action" aria-label={`管理 ${provider.name}`}  ><SlidersHorizontal/></Button><Button onclick={()=>{editing=provider;formError="";editorOpen=true;}} variant="ghost" size="row-action" aria-label={`编辑 ${provider.name}`}  ><Pencil/></Button><Button onclick={()=>accountProvider=provider} variant="ghost" size="row-action" aria-label={`${provider.name} 账户与同步`}  ><Wallet/></Button><Button onclick={()=>{deleting=provider;formError="";}} variant="ghost-destructive" size="row-action" aria-label={`删除 ${provider.name}`}><Trash2/></Button></div></Table.Cell>
       </Table.Row>
     {/each}</Table.Body></Table.Root>
     <div inert aria-hidden="true" style="position:absolute;visibility:hidden;pointer-events:none;width:0;height:0;overflow:hidden">
@@ -294,7 +294,11 @@
       {/snippet}
     </Hint>
     {#if provider.website}
-      <a href={provider.website} target="_blank" rel="noreferrer" aria-label={`打开 ${provider.name} 主站`}><ExternalLink class="size-3 text-muted-foreground"/></a>
+      <Hint overflowOnly={false} text={`打开 ${provider.name} 主站`}>
+        {#snippet children(hintPropsWeb)}
+          <a {...hintPropsWeb} href={provider.website} target="_blank" rel="noreferrer" aria-label={`打开 ${provider.name} 主站`} onclick={(event) => event.stopPropagation()}><ExternalLink class="size-3 text-muted-foreground"/></a>
+        {/snippet}
+      </Hint>
     {/if}
   </div>
 {/snippet}

@@ -78,6 +78,11 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 	defer upstream.Close()
 	token, _ := requestToken(r)
 	principal := requestPrincipal(r)
+	// 每条被拒的客户端消息独立结算，已交执行器的轮次仍由原会话负责。
+	reject := func(data []byte, status int, code, message string) error {
+		s.recordRejection(r, "openai:responses", data, message)
+		return sendSocketError(ctx, conn, status, code, message)
+	}
 	frames := make(chan socketFrame, 1)
 	var active atomic.Bool
 	// 与 Aether 一样，首个事件必须在 60 秒内到达；连接总寿命一小时。读协程在客户端断开时立即取消上游生成。
@@ -92,7 +97,7 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			initial.Stop()
 			if !active.CompareAndSwap(false, true) {
-				if sendSocketError(ctx, conn, 400, "response_in_progress", "上一轮响应尚未结束") != nil {
+				if reject(data, 400, "response_in_progress", "上一轮响应尚未结束") != nil {
 					return
 				}
 				continue
@@ -120,7 +125,7 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 		valid := s.accessKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.accessKey)) == 1
 		s.mu.Unlock()
 		if !valid {
-			_ = sendSocketError(ctx, conn, 401, "invalid_api_key", "网关访问密钥已失效")
+			_ = reject(frame.data, 401, "invalid_api_key", "网关访问密钥已失效")
 			return
 		}
 		var body map[string]json.RawMessage
@@ -129,14 +134,14 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body["type"], &eventType)
 		if parseErr != nil || body == nil || eventType != "response.create" {
 			active.Store(false)
-			if sendSocketError(ctx, conn, 400, "invalid_response_create", "消息必须是 response.create JSON 对象") != nil {
+			if reject(frame.data, 400, "invalid_response_create", "消息必须是 response.create JSON 对象") != nil {
 				return
 			}
 			continue
 		}
 		if _, named := body["stream_id"]; named {
 			active.Store(false)
-			if sendSocketError(ctx, conn, 400, "named_stream_unsupported", "当前只支持默认 WebSocket 通道，请省略 stream_id") != nil {
+			if reject(frame.data, 400, "named_stream_unsupported", "当前只支持默认 WebSocket 通道，请省略 stream_id") != nil {
 				return
 			}
 			continue
@@ -147,14 +152,14 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		if json.Unmarshal(body["model"], &model) != nil || model == "" {
 			active.Store(false)
-			if sendSocketError(ctx, conn, 400, "invalid_model", "首次 response.create 必须提供 model") != nil {
+			if reject(frame.data, 400, "invalid_model", "首次 response.create 必须提供 model") != nil {
 				return
 			}
 			continue
 		}
 		if err = s.requireModel(r, model); err != nil {
 			active.Store(false)
-			if sendSocketError(ctx, conn, 404, "model_not_found", err.Error()) != nil {
+			if reject(frame.data, 404, "model_not_found", err.Error()) != nil {
 				return
 			}
 			continue

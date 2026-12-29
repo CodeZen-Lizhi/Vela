@@ -182,7 +182,6 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 	n, err := w.destination.Write(p)
 	w.run.mu.Lock()
 	defer w.run.mu.Unlock()
-	w.run.noteDeliveredWrite(n)
 	omit := w.run.binaryResponse
 	if destination, ok := w.destination.(interface{ Header() http.Header }); ok {
 		if contentType := destination.Header().Get("Content-Type"); contentType != "" {
@@ -203,39 +202,21 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// noteDeliveredWrite 记录客户端实际收到的正文来自哪一次尝试，并把首字对齐到真正交付的那次响应。
-// 调用方必须已持有 run.mu；多次写出以第一次有效交付为准，防止前序失败正文的计时覆盖成功回答。
-func (s *session) noteDeliveredWrite(n int) {
-	if n <= 0 {
+// MarkStreamOutput 在协议执行器确认有效模型内容已写出后登记交付，前奏和错误帧不触发。
+func MarkStreamOutput(ctx context.Context) {
+	run, _ := ctx.Value(sessionKey{}).(*session)
+	scope, _ := ctx.Value(attemptKey{}).(*attemptScope)
+	if run == nil || scope == nil {
 		return
 	}
-	scope := s.currentScopeNumber()
-	if scope == 0 {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if !run.record.Stream || scope.number == 0 {
 		return
 	}
-	s.deliveredAttempt = scope
-	for i := len(s.record.Attempts) - 1; i >= 0; i-- {
-		a := &s.record.Attempts[i]
-		if a.Number == scope && a.FirstByteMillis != nil {
-			ms := a.StartedAt - s.record.StartedAt + *a.FirstByteMillis
-			s.record.FirstByteMillis = &ms
-			break
-		}
-	}
-}
-
-// currentScopeNumber 返回当前正在向客户端写出的尝试序号；无独立序号时回退到最后一次未结束或最后登记的尝试。
-// 调用方必须已持有 s.mu。
-func (s *session) currentScopeNumber() int {
-	if len(s.record.Attempts) == 0 {
-		return 0
-	}
-	for i := len(s.record.Attempts) - 1; i >= 0; i-- {
-		if s.record.Attempts[i].EndedAt == 0 {
-			return s.record.Attempts[i].Number
-		}
-	}
-	return s.record.Attempts[len(s.record.Attempts)-1].Number
+	a := &run.record.Attempts[scope.number-1]
+	a.Delivered = true
+	run.record.FirstByteMillis = logicalFirstByte(run.record.StartedAt, *a)
 }
 
 // saveClient 将客户端实际提交内容保存到独立正文表，遵守七天期限。

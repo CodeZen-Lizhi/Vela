@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { registerDraft } from "./dirty";
   import { VelaService } from "$lib/generated/mygo";
   import { Button } from "$lib/components/ui/button";
   import { Switch } from "$lib/components/ui/switch";
@@ -95,6 +96,7 @@
     } catch(error) { failure=errorMessage(error); notify(failure); }
     finally { busy=false; }
   }
+  $effect(() => registerDraft(() => !!draft && changed));
 </script>
 
 {#snippet toolMode(key:string,title:string,action:string|undefined)}

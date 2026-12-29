@@ -42,7 +42,7 @@ func (s *Store) ModelPermissions(ctx context.Context, keyID string) (ProviderMod
 }
 
 // SaveModelPermissions 原子替换当前 Key 的权限；全部模式必须传空列表，指定空列表明确表示不允许任何模型。
-// 界面主动取消全部选择后应传 AllModels=true，清理关联则只删对应行而保留原模式。
+// 只有主动切换为全部模型时传 AllModels=true，清理关联则只删对应行而保留原模式。
 func (s *Store) SaveModelPermissions(ctx context.Context, keyID string, p ProviderModelPermissions) error {
 	if p.AllModels && len(p.ModelIDs) > 0 {
 		return errors.New("全部模型模式不能同时指定模型")

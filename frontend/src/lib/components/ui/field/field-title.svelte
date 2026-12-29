@@ -13,7 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="field-title"
-	class={cn("gap-2 group-data-[disabled=true]/field:opacity-50 leading-normal font-semibold uppercase in-data-[slot=field-label]:font-semibold text-xs flex w-fit items-center", className)}
+	class={cn("gap-2 group-data-[disabled=true]/field:opacity-50 leading-normal font-semibold normal-case tracking-normal in-data-[slot=field-label]:font-semibold text-xs flex w-fit items-center", className)}
 	{...restProps}
 >
 	{@render children?.()}

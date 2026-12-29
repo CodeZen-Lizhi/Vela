@@ -217,19 +217,19 @@ func shutdownServer(ctx context.Context, server *httpLifecycle) error {
 // handler 构造本机路由；所有请求先完成访问密钥验证。
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/health", s.authorize(s.health))
-	mux.HandleFunc("/v1/models", s.authorize(s.listModels))
-	mux.HandleFunc("/v1/chat/completions", s.authorize(s.chatCompletions))
-	mux.HandleFunc("/v1/responses", s.authorize(s.responses))
-	mux.HandleFunc("/v1/responses/compact", s.authorize(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1/health", s.authorize("", s.health))
+	mux.HandleFunc("/v1/models", s.authorize("", s.listModels))
+	mux.HandleFunc("/v1/chat/completions", s.authorize("openai:chat", s.chatCompletions))
+	mux.HandleFunc("/v1/responses", s.authorize("openai:responses", s.responses))
+	mux.HandleFunc("/v1/responses/compact", s.authorize("openai:responses:compact", func(w http.ResponseWriter, r *http.Request) {
 		s.forwardModelRequest(w, r, "openai:responses:compact", "/v1/responses/compact")
 	}))
-	mux.HandleFunc("/v1/messages", s.authorize(s.messages))
-	mux.HandleFunc("/v1/messages/count_tokens", s.authorize(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1/messages", s.authorize("claude:messages", s.messages))
+	mux.HandleFunc("/v1/messages/count_tokens", s.authorize("claude:count_tokens", func(w http.ResponseWriter, r *http.Request) {
 		s.forwardModelRequest(w, r, "claude:count_tokens", "/v1/messages/count_tokens")
 	}))
-	mux.HandleFunc("/v1beta/models/", s.authorize(s.generateContent))
-	mux.HandleFunc("/v1/models/", s.authorize(s.generateContent))
+	mux.HandleFunc("/v1beta/models/", s.authorize("gemini:generate_content", s.generateContent))
+	mux.HandleFunc("/v1/models/", s.authorize("gemini:generate_content", s.generateContent))
 	for path, protocol := range map[string]string{
 		"/v1/embeddings":         "openai:embedding",
 		"/v1/rerank":             "openai:rerank",
@@ -238,34 +238,34 @@ func (s *Server) handler() http.Handler {
 		"/v1beta/interactions":   "gemini:interactions",
 		"/v1/interactions":       "gemini:interactions",
 	} {
-		mux.HandleFunc(path, s.authorize(func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc(path, s.authorize(protocol, func(w http.ResponseWriter, r *http.Request) {
 			s.forwardModelRequest(w, r, protocol, path)
 		}))
 	}
-	mux.HandleFunc("/v1/images/edits", s.authorize(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1/images/edits", s.authorize("openai:image", func(w http.ResponseWriter, r *http.Request) {
 		s.multipartRequest(w, r, "openai:image")
 	}))
-	mux.HandleFunc("/v1/videos", s.authorize(s.videos))
-	mux.HandleFunc("/v1/videos/", s.authorize(s.videos))
-	mux.HandleFunc("/v1beta/files", s.authorize(s.files))
-	mux.HandleFunc("/v1beta/files/", s.authorize(s.files))
-	mux.HandleFunc("/upload/v1beta/files", s.authorize(s.files))
-	mux.HandleFunc("/upload/v1beta/files/", s.authorize(s.uploadChunk))
-	mux.HandleFunc("/v1/realtime", s.authorize(s.realtime))
-	mux.HandleFunc("/v1beta/interactions/", s.authorize(s.interactionResource))
-	mux.HandleFunc("/v1/interactions/", s.authorize(s.interactionResource))
+	mux.HandleFunc("/v1/videos", s.authorize("openai:video", s.videos))
+	mux.HandleFunc("/v1/videos/", s.authorize("openai:video", s.videos))
+	mux.HandleFunc("/v1beta/files", s.authorize("gemini:files", s.files))
+	mux.HandleFunc("/v1beta/files/", s.authorize("gemini:files", s.files))
+	mux.HandleFunc("/upload/v1beta/files", s.authorize("gemini:files", s.files))
+	mux.HandleFunc("/upload/v1beta/files/", s.authorize("gemini:files", s.uploadChunk))
+	mux.HandleFunc("/v1/realtime", s.authorize("openai:realtime", s.realtime))
+	mux.HandleFunc("/v1beta/interactions/", s.authorize("gemini:interactions", s.interactionResource))
+	mux.HandleFunc("/v1/interactions/", s.authorize("gemini:interactions", s.interactionResource))
 	return mux
 }
 
-// authorize 按客户端原生认证方式核对同一个网关密钥，并在比较时避免内容差异提前结束。
-func (s *Server) authorize(next http.HandlerFunc) http.HandlerFunc {
+// authorize 按原生认证方式核对网关密钥。协议为空的健康检查与模型清单不计入业务请求。
+func (s *Server) authorize(protocol string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := requestToken(r)
 		s.mu.Lock()
 		expected := s.accessKey
 		s.mu.Unlock()
 		if !ok || expected == "" || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
-			writeClientError(w, r, http.StatusUnauthorized, "invalid_api_key", "访问密钥无效")
+			s.rejectBeforeSchedule(w, r, protocol, nil, http.StatusUnauthorized, "invalid_api_key", "访问密钥无效")
 			return
 		}
 		next(w, r)
@@ -363,12 +363,12 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 // forwardModelRequest 校验模型和请求正文后，按指定协议与路径发起真实上游调用。
 func (s *Server) forwardModelRequest(w http.ResponseWriter, r *http.Request, protocol, path string) {
 	if r.Method != http.MethodPost {
-		writeClientError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 POST")
+		s.rejectBeforeSchedule(w, r, protocol, nil, http.StatusMethodNotAllowed, "method_not_allowed", "仅支持 POST")
 		return
 	}
 	body, err := readRequestBody(r)
 	if err != nil {
-		writeClientError(w, r, bodyErrorStatus(err), "invalid_request", err.Error())
+		s.rejectBeforeSchedule(w, r, protocol, nil, bodyErrorStatus(err), "invalid_request", err.Error())
 		return
 	}
 	var modelName string
@@ -390,12 +390,12 @@ func (s *Server) forwardModelRequest(w http.ResponseWriter, r *http.Request, pro
 		modelName, stream, err = parseModelRequest(body)
 	}
 	if err != nil {
-		writeClientError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		s.rejectBeforeSchedule(w, r, protocol, body, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 	kind := protocolType(protocol)
 	if err = s.requireModelKind(r, modelName, modelKind(kind)); err != nil {
-		writeClientError(w, r, http.StatusNotFound, "model_not_found", err.Error())
+		s.rejectBeforeSchedule(w, r, protocol, body, http.StatusNotFound, "model_not_found", err.Error())
 		return
 	}
 	s.executeHTTP(w, r, scheduling.ExecutionRequest{
@@ -459,7 +459,7 @@ func (s *Server) generateContent(w http.ResponseWriter, r *http.Request) {
 	name := geminiModelPath(r.URL.Path)
 	_, action, ok := strings.Cut(name, ":")
 	if !ok || (action != "generateContent" && action != "streamGenerateContent" && action != "countTokens" && action != "embedContent" && action != "batchEmbedContents") {
-		writeClientError(w, r, http.StatusNotFound, "invalid_action", "不支持的 Gemini 调用路径")
+		s.rejectBeforeSchedule(w, r, "gemini:generate_content", nil, http.StatusNotFound, "invalid_action", "不支持的 Gemini 调用路径")
 		return
 	}
 	path := r.URL.EscapedPath()

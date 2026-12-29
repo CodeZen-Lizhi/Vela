@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { registerDraft } from "./dirty";
   import { Label } from "$lib/components/ui/label";
   import * as Alert from "$lib/components/ui/alert";
   import { untrack } from "svelte";
@@ -88,6 +89,7 @@
     draft = { systemNotifications: false, balance: true, difference: true, health: true, rate: true, balanceThreshold: 10 };
     error = "";
   }
+  $effect(() => registerDraft(() => !compact && changed));
 </script>
 
 <section class="settings-card" class:attention-compact={compact} aria-label={compact ? "总览提醒选项" : undefined} aria-labelledby={compact ? undefined : "attention-title"}>

@@ -44,8 +44,8 @@
     const amount = value(total, key);
     if (amount === null) return "—";
     if (key === "cache" || key === "success") return `${amount.toFixed(1)}%`;
-    if (key === "firstByte") return `${(amount / 1000).toFixed(2)} s`;
-    if (key === "outputRate") return `${amount.toFixed(1)} t/s`;
+    if (key === "firstByte") return `${(amount / 1000).toFixed(2)}s`;
+    if (key === "outputRate") return `${amount.toFixed(1)} tps`;
     return formatMetric(total, key);
   }
   /** 未排序时保留分组输入顺序；排序时未知值置末，同值按稳定身份排列。 */

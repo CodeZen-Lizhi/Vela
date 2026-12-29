@@ -131,16 +131,14 @@ func overviewMetrics(r Record) OverviewMetrics {
 					continue
 				}
 				// 与逻辑总账一致：按交付或成功响应的尝试计算标准费用，前序未交付失败不计入也不产生未知。
-				// 对终态记录而言，客户端实际收到内容的尝试即最后一次尝试。
-				delivered := 0
-				if r.State == "success" && len(r.Attempts) > 0 {
-					delivered = r.Attempts[len(r.Attempts)-1].Number
-				}
-				if !logicalAttemptIncluded(r.Protocol, delivered, a) {
+				if !r.logicalAttemptIncluded(a) {
 					continue
 				}
 				usages = append(usages, a.Usage)
 			}
+		}
+		if len(usages) == 0 && r.State == "failed" {
+			m.UnknownStandard = 1
 		}
 		// 每次尝试独立套用阶梯与时间规则，不能将重试用量合并后重新定价。
 		for _, usage := range usages {
@@ -186,7 +184,11 @@ func (s *Store) saveOverview(ctx context.Context, tx *sql.Tx, r Record) error {
 		} else if a.Status >= 200 && a.Status < 400 || a.Status == 101 {
 			state = "success"
 		}
-		attempt := Record{StartedAt: r.StartedAt, State: state, Usage: a.Usage, Cost: a.Cost, Pricing: r.Pricing, Tier: r.Tier, FirstByteMillis: a.FirstByteMillis}
+		if !r.logicalAttemptIncluded(a) {
+			a.FirstByteMillis = nil
+		}
+		attempt := Record{StartedAt: r.StartedAt, State: state, Usage: a.Usage, Cost: a.Cost, Pricing: r.Pricing, Tier: r.Tier, FirstByteMillis: a.FirstByteMillis, Stream: r.Stream, DurationMillis: a.DurationMillis}
+		attempt.refreshOutputRate()
 		row.ProviderID = a.ProviderID
 		row.ProviderName = a.ProviderName
 		row.KeyID = a.KeyID
@@ -197,19 +199,6 @@ func (s *Store) saveOverview(ctx context.Context, tx *sql.Tx, r Record) error {
 			row.Metrics.UnknownUsage = 0
 			row.Metrics.UnknownCost = 0
 			row.Metrics.UnknownStandard = 0
-		}
-		if a.Usage != nil && a.FirstByteMillis != nil {
-			duration := a.DurationMillis
-			if r.Stream {
-				duration -= *a.FirstByteMillis
-			}
-			if duration > 0 && a.Usage.Output > 0 {
-				rate := float64(a.Usage.Output) * 1000 / float64(duration)
-				if !(r.Stream && float64(duration)/float64(max(1, a.DurationMillis)) < 0.1 && rate > 5000) {
-					row.Metrics.OutputRateTotal = rate
-					row.Metrics.OutputRateCount = 1
-				}
-			}
 		}
 		if err := putOverview(ctx, tx, row); err != nil {
 			return err
@@ -409,7 +398,7 @@ func (s *Store) OverviewHeatmap(ctx context.Context, year int) (OverviewSnapshot
 	return s.overview(ctx, fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-12-31", year), "heatmap")
 }
 
-// overview 在同一事务内合并结算汇总和活跃请求；空范围读取长期汇总。
+// overview 在同一事务内合并结算汇总和活跃请求；空范围读取长期汇总。前置拒绝缺少目录身份时不标记为已删除。
 func (s *Store) overview(ctx context.Context, start, end, scope string) (result OverviewSnapshot, err error) {
 	result = OverviewSnapshot{Timezone: s.zone.String(), Rows: []OverviewRow{}}
 	started := time.Now()
@@ -429,7 +418,7 @@ func (s *Store) overview(ctx context.Context, start, end, scope string) (result 
 	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(day),'') FROM request_overview`).Scan(&result.FirstDay); err != nil {
 		return OverviewSnapshot{}, err
 	}
-	query := `SELECT o.time,o.day,o.provider_id,CASE WHEN o.provider_id='' THEN '' ELSE COALESCE(p.name,o.provider_name||'（已删除）') END,o.model_id,COALESCE(json_extract(m.document,'$.name'),o.model_name||'（已删除）'),o.protocol,o.key_id,CASE WHEN o.key_id='' THEN '' WHEN k.id IS NULL THEN o.key_name||'（已删除）' ELSE o.key_name END,o.metrics FROM request_overview o LEFT JOIN providers p ON p.id=o.provider_id LEFT JOIN models m ON m.id=o.model_id LEFT JOIN provider_keys k ON k.id=o.key_id AND k.provider_id=o.provider_id`
+	query := `SELECT o.time,o.day,o.provider_id,CASE WHEN o.provider_id='' THEN '' ELSE COALESCE(p.name,o.provider_name||'（已删除）') END,o.model_id,CASE WHEN o.model_id='' THEN '未知模型' ELSE COALESCE(json_extract(m.document,'$.name'),o.model_name||'（已删除）') END,o.protocol,o.key_id,CASE WHEN o.key_id='' THEN '' WHEN k.id IS NULL THEN o.key_name||'（已删除）' ELSE o.key_name END,o.metrics FROM request_overview o LEFT JOIN providers p ON p.id=o.provider_id LEFT JOIN models m ON m.id=o.model_id LEFT JOIN provider_keys k ON k.id=o.key_id AND k.provider_id=o.provider_id`
 	var args []any
 	if start != "" {
 		query += ` WHERE o.day BETWEEN ? AND ?`

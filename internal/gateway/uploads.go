@@ -80,7 +80,7 @@ func (s *Server) uploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	wire, err := readRequestBody(r)
 	if err != nil {
-		writeClientError(w, r, bodyErrorStatus(err), "invalid_request", err.Error())
+		s.rejectBeforeSchedule(w, r, "gemini:files", nil, bodyErrorStatus(err), "invalid_request", err.Error())
 		return
 	}
 	s.executeHTTP(w, r, scheduling.ExecutionRequest{Request: scheduling.Request{Model: "gemini-files", Protocol: "gemini:files"}, Type: "files", Method: r.Method, Path: binding.path, Body: []byte(`{"model":"gemini-files"}`), WireBody: wire, PreviousResponseID: id, RetrySafe: false})

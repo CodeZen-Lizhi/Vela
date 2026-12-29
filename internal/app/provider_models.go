@@ -15,7 +15,7 @@ func (s *VelaService) ProviderModels(ctx context.Context, providerID string) ([]
 	return store.Models(ctx, providerID)
 }
 
-// SaveProviderModels 一次替换供应商全部模型关联；Key 权限由独立权限入口维护。
+// SaveProviderModels 一次替换供应商全部模型关联；同步处理移除清理和显式选择的新增模型授权。
 func (s *VelaService) SaveProviderModels(ctx context.Context, providerID string, draft providers.ProviderModelsDraft) error {
 	store, err := s.providerStore()
 	if err != nil {
@@ -42,7 +42,7 @@ func (s *VelaService) ProviderKeyModelPermissions(ctx context.Context, keyID str
 	return store.ModelPermissions(ctx, keyID)
 }
 
-// SaveProviderKeyModelPermissions 保存当前 Key 权限；界面主动取消全选需显式使用全部模式。
+// SaveProviderKeyModelPermissions 保存当前 Key 权限；清空指定模型仍保留指定模式。
 func (s *VelaService) SaveProviderKeyModelPermissions(ctx context.Context, keyID string, p providers.ProviderModelPermissions) error {
 	store, err := s.providerStore()
 	if err != nil {

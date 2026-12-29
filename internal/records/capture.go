@@ -318,7 +318,7 @@ func (b *captureBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// observeFirstByte 记录单次尝试首次收到正文的耗时；仅未失败的成功响应直接写入逻辑记录首字，失败尝试由交付出口确认后再计入。
+// observeFirstByte 记录单次尝试首次收到正文的耗时，逻辑首字待有效交付或成功收尾时确认。
 func (b *captureBody) observeFirstByte() {
 	if b.attempt.FirstByteMillis != nil {
 		return
@@ -335,10 +335,6 @@ func (b *captureBody) observeFirstByte() {
 	if b.attempt.Number >= 1 && b.attempt.Number <= len(b.run.record.Attempts) {
 		b.run.record.Attempts[b.attempt.Number-1].FirstByteMillis = &ms
 		b.run.record.Attempts[b.attempt.Number-1].Status = b.attempt.Status
-	}
-	if b.run.record.FirstByteMillis == nil && (b.attempt.Status >= 200 && b.attempt.Status < 300 || b.attempt.Status == 101) {
-		total := b.started.UnixMilli() - b.run.record.StartedAt + ms
-		b.run.record.FirstByteMillis = &total
 	}
 }
 
@@ -546,6 +542,7 @@ func (b *captureBody) complete() {
 		} else {
 			b.attempt.Cost, b.attempt.Charges = estimate(r.Pricing, b.usage, b.attempt.Multiplier, r.Tier, time.UnixMilli(r.StartedAt))
 		}
+		b.attempt.Delivered = r.Attempts[b.attempt.Number-1].Delivered
 		r.Attempts[b.attempt.Number-1] = b.attempt
 		b.run.reconcileSettlement()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -570,13 +567,10 @@ func (s *session) reconcileSettlement() {
 	var deliveredFirstByte *int64
 	for i := range r.Attempts {
 		a := &r.Attempts[i]
-		if s.deliveredAttempt != 0 && s.deliveredAttempt == a.Number {
-			if a.FirstByteMillis != nil {
-				ms := a.StartedAt - r.StartedAt + *a.FirstByteMillis
-				deliveredFirstByte = &ms
-			}
+		relevant := r.logicalAttemptIncluded(*a)
+		if relevant && (a.Delivered || r.State == "success") {
+			deliveredFirstByte = logicalFirstByte(r.StartedAt, *a)
 		}
-		relevant := logicalAttemptIncluded(r.Protocol, s.deliveredAttempt, *a)
 		if relevant && a.Usage != nil {
 			if total == nil {
 				total = &Usage{}
@@ -611,9 +605,7 @@ func (s *session) reconcileSettlement() {
 		r.Cost = &cost
 		r.Charges = charges
 	}
-	if s.deliveredAttempt != 0 {
-		r.FirstByteMillis = deliveredFirstByte
-	}
+	r.FirstByteMillis = deliveredFirstByte
 }
 
 // sensitiveKey 标识不可保存或复制的认证字段，不清除正常 token 用量字段。
@@ -812,16 +804,26 @@ func upstreamErrorSummary(reason, body string) string {
 	return reason + ": " + message
 }
 
-// logicalAttemptIncluded 判断一次尝试是否计入逻辑记录的总用量、费用与标准费用。
-// 已实际向客户端写出正文的尝试、成功响应的尝试以及 Realtime 已建立的连接计入；
-// 前序未交付正文的失败尝试（含拿到 HTTP 200 后前奏断流）不计入，也不把成功总账变为未知。
-func logicalAttemptIncluded(protocol string, deliveredAttempt int, a Attempt) bool {
-	if deliveredAttempt != 0 && deliveredAttempt == a.Number {
+// logicalFirstByte 把尝试首字换算为包含前序等待的端到端毫秒数。
+func logicalFirstByte(start int64, a Attempt) *int64 {
+	if a.FirstByteMillis == nil {
+		return nil
+	}
+	ms := a.StartedAt - start + *a.FirstByteMillis
+	return &ms
+}
+
+// logicalAttemptIncluded 统一逻辑用量与两种费用的范围。验证采样须通过算法判定，普通流式中断保留已交付内容。
+func (r *Record) logicalAttemptIncluded(a Attempt) bool {
+	if r.Source == "verification" && r.State == "failed" {
+		return false
+	}
+	if a.Delivered {
 		return true
 	}
-	if strings.TrimPrefix(protocol, "openai:") == "realtime" {
+	if strings.TrimPrefix(r.Protocol, "openai:") == "realtime" {
 		// Realtime 连接建立后每轮 response.done 的用量均为真实消耗，连接后续取消不抹除已发生用量。
-		return a.Status == 101 || a.Status >= 200 && a.Status < 300 && a.Error == ""
+		return a.Status == 101 || a.Status >= 200 && a.Status < 300
 	}
 	return a.Error == "" && (a.Status >= 200 && a.Status < 300 || a.Status == 101 || a.Status == 0)
 }
