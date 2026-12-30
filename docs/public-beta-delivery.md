@@ -260,3 +260,13 @@ Release：https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.1 。Gi
 版本同步、许可校验、6 项发布脚本测试、安装器隔离测试、Svelte 0 错误/0 警告及干净克隆中的全仓 `go test ./... -count=1` 均通过（提交前另通过 `go vet ./...` 与 56 项前端/脚本测试）。macOS arm64 与 Windows amd64 正式候选构建成功，App 代码签名、更新包 Ed25519 签名、包大小、版本和源码元数据由 `release:prepare` 校验。17 项资产先传至草稿（其中大文件首次上传遇到本机代理连接重置，断点续传重试后全部成功），逐项比对 GitHub 返回的状态、大小和 SHA256 摘要全部一致后公开为测试版。公开后不带认证下载全部 17 项文件，与本地文件及 `SHA256SUMS` 一致；下载后的两个平台更新包重新使用源码公钥验签通过；`releases.atom` 已包含 `v0.1.0-beta.34`，可供应用内更新发现；两个平台发布元数据均为 `0.1.0-beta.34`、同一发布提交且源码状态干净。
 
 候选目录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34/source-20261229160145/build/release/0.1.0-beta.34/darwin-arm64/`、`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34/source-20261229160145/build/release/0.1.0-beta.34/windows-amd64/`；合并资产目录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34-staging-20261229080456`；公开下载校验记录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta34-public-20261229T080658Z`。未替换或重启日常 Vela，未执行原生自动更新安装；macOS 使用临时签名且未做 Apple 公证，Windows 可执行文件和安装器未签名且未在 Windows 实机验收。
+
+## v0.1.0-beta.35 发布（2026-12-30）
+
+按用户要求“提交 push，然后线上打包”，先提交并推送跨版本更新修复（`7dde6d2`），再提交并推送版本发布提交 `4988cb0` 与轻量标签 `v0.1.0-beta.35`。沿用本机签名构建与 GitHub Releases 分发流程发布 https://github.com/CodeZen-Lizhi/Vela/releases/tag/v0.1.0-beta.35。公开时间为北京时间 2026-12-30 12:55:21（UTC `2026-12-30T04:55:21Z`），`draft=false`、`prerelease=true`。标签源码为 `4988cb04a4e64d18c7431dbedac1b4b2c5ad2de0`，包含跨版本直接发现并一次更新到最高版本、available/ready 状态持续复查与窗口恢复节流复查、公开 Releases HTML 分页选最高版本且不静默降级、跨版本发行说明聚合展示。
+
+版本同步、许可校验、6 项发布脚本测试、安装器隔离测试、Svelte 0 错误/0 警告、`go vet ./...` 及 `internal/updates` race 测试均通过；全量 `go test ./...` 中 `internal/scheduling` 的 `TestCancelLargeStream` 在并行跑安装器测试高负载下超时一次，单独重跑 3 次及该包整包测试均通过，其余包全部通过。macOS arm64 与 Windows amd64 正式候选从干净标签克隆源码构建，未使用 `allow-dirty`（两个平台发布元数据均为 `0.1.0-beta.35`、同一发布提交、`dirty=false`）。
+
+17 项资产先传至草稿，逐项核对 GitHub 返回的 `state`、`size` 和 `sha256` 摘要全部一致后公开为测试版。公开后不带认证回下全部 17 项文件，与本地文件及 `SHA256SUMS` 一致；下载后的两个平台更新包重新使用源码公钥通过 Ed25519 验签。使用新发布源码直连线上公开源只读检查，beta 渠道选中 `0.1.0-beta.35`，公开 Releases HTML 已包含 `v0.1.0-beta.35`；模拟从 `0.1.0-beta.33` 升级时更新说明同时包含 `0.1.0-beta.35` 与 `0.1.0-beta.34` 且不混入当前版本。未替换或重启日常 Vela，未在 Windows 实机执行安装验收；macOS 为临时签名、未经 Apple 公证。存量旧版客户端内置旧检查逻辑，需先通过旧入口升级一次（如被卡在中间版，可手动点“检查更新”或重启后再查）以获得本次修复后的跨版本直升能力。
+
+候选目录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta35/source-20261230124448/build/release/0.1.0-beta.35/darwin-arm64/`、`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta35/source-20261230124448/build/release/0.1.0-beta.35/windows-amd64/`；合并资产目录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta35-staging-20261230044613`；公开下载校验记录：`/Users/zhenglizhi/GolandProjects/Vela/.cache/release-beta35-public-20261230T045521Z`。
