@@ -13,6 +13,10 @@ const (
 	automaticInitialDelay = 5 * time.Second
 	// automaticInterval 控制应用持续运行时的后台发现频率；不会触发下载或重启。
 	automaticInterval = 15 * time.Minute
+	// checkTimeout 控制单次远端发现与跨版本说明读取的总超时，避免网络阻塞拖垮状态机。
+	checkTimeout = 45 * time.Second
+	// visibleRecheckInterval 限制窗口重新可见时的后台复查频率，避免频繁切窗重复请求更新源。
+	visibleRecheckInterval = 5 * time.Minute
 )
 
 // Status 是界面可读取的更新状态；下载失败保留已检查的新版本，允许重试。
@@ -24,10 +28,13 @@ type Status struct {
 	Version        string `json:"version"`
 	// LastCheckedAt 是本次运行最近一次成功检查的 Unix 毫秒时间，零表示尚未成功。
 	LastCheckedAt int64 `json:"lastCheckedAt"`
-	// Notes 是纯文本显示的发行说明，不作为 HTML 执行。
+	// Notes 是纯文本显示的发行说明（跨版本时含中间版本），不作为 HTML 执行。
 	Notes string `json:"notes"`
 	// Phase 为 idle、checking、latest、available、downloading、ready 或 restarting。
+	// 已有 available 或 ready 版本进行复查时保持原 Phase，避免界面可用操作闪烁。
 	Phase string `json:"phase"`
+	// Checking 表示当前是否有检查任务在途（含保留原 Phase 的复查）。
+	Checking bool `json:"checking"`
 	// Downloaded 和 Total 是更新器报告的字节数，Total 为零时进度未知。
 	Downloaded int64 `json:"downloaded"`
 	Total      int64 `json:"total"`
@@ -60,8 +67,10 @@ type Manager struct {
 	mu      sync.Mutex
 	state   Status
 	backend Backend
-	// checkDone 在当前检查结束时关闭，手动检查据此等待同一次后台结果。
+	// checkDone 在当前检查结束时关闭；非 nil 即表示检查在途，手动检查与下载/重启据此协调。
 	checkDone chan struct{}
+	// lastCheckedTime 是最近一次成功检查的本地时间，用于窗口可见时的节流复查。
+	lastCheckedTime time.Time
 	// automatic 表示后台发现任务已启动，重复调用不会叠加定时任务。
 	automatic bool
 	ctx       context.Context
@@ -76,10 +85,11 @@ func New(version string, backend Backend) *Manager {
 	return &Manager{state: Status{CurrentVersion: version, Phase: "idle"}, backend: backend, ctx: ctx, cancel: cancel}
 }
 
-// statusLocked 返回已持有互斥锁时的状态快照，并按当前安装位置刷新能力。
+// statusLocked 返回已持有互斥锁时的状态快照，并刷新安装能力与在途检查标记。
 func (m *Manager) statusLocked() Status {
 	state := m.state
 	state.Enabled = m.backend.Enabled()
+	state.Checking = m.checkDone != nil
 	return state
 }
 
@@ -127,20 +137,37 @@ func (m *Manager) startAutomatic(initial, interval time.Duration) {
 	}()
 }
 
-// Check 手动检查新版本；若后台检查正在执行，则等待并返回同一次结果。
+// Check 手动检查最新版本；若已有检查在途则等待并复用同一次结果。
 func (m *Manager) Check() Status {
 	return m.check(true)
 }
 
-// check 串行执行检查；自动检查失败保持原有可用状态，手动检查保留明确错误。
-func (m *Manager) check(manual bool) Status {
+// CheckIfStale 在窗口重新可见等场景下按节流策略触发后台复查；正在下载、重启或距上次成功检查过近时不重复发起。
+func (m *Manager) CheckIfStale() Status {
+	m.mu.Lock()
+	if m.closed || !m.backend.Enabled() || m.checkDone != nil || m.state.Phase == "downloading" || m.state.Phase == "restarting" {
+		state := m.statusLocked()
+		m.mu.Unlock()
+		return state
+	}
+	if !m.lastCheckedTime.IsZero() && time.Since(m.lastCheckedTime) < visibleRecheckInterval {
+		state := m.statusLocked()
+		m.mu.Unlock()
+		return state
+	}
+	m.mu.Unlock()
+	return m.check(false)
+}
+
+// check 串行执行检查；已发现（available）和已下载待重启（ready）状态仍允许后台与手动复查，避免停留中间版本。
+func (m *Manager) check(manual bool) (result Status) {
 	m.mu.Lock()
 	if m.closed {
 		state := m.statusLocked()
 		m.mu.Unlock()
 		return state
 	}
-	if m.state.Phase == "checking" {
+	if m.checkDone != nil {
 		done := m.checkDone
 		if !manual {
 			state := m.statusLocked()
@@ -151,8 +178,7 @@ func (m *Manager) check(manual bool) Status {
 		<-done
 		return m.Status()
 	}
-	if m.state.Phase == "downloading" || m.state.Phase == "ready" || m.state.Phase == "restarting" ||
-		(!manual && m.state.Phase == "available") {
+	if m.state.Phase == "downloading" || m.state.Phase == "restarting" {
 		state := m.statusLocked()
 		m.mu.Unlock()
 		return state
@@ -166,58 +192,95 @@ func (m *Manager) check(manual bool) Status {
 		return state
 	}
 	previous := m.state
-	m.state.Phase = "checking"
+	if previous.Phase != "available" && previous.Phase != "ready" {
+		m.state.Phase = "checking"
+	}
 	m.state.Error = ""
 	done := make(chan struct{})
 	m.checkDone = done
 	m.work.Add(1)
 	m.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(m.ctx, checkTimeout)
+	release, err := m.backend.Check(ctx)
+	cancel()
+
+	m.mu.Lock()
 	defer func() {
-		m.mu.Lock()
 		m.checkDone = nil
 		close(done)
+		result = m.statusLocked()
 		m.mu.Unlock()
 		m.work.Done()
 	}()
-	ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
-	defer cancel()
-	release, err := m.backend.Check(ctx)
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if m.closed {
+		return m.statusLocked()
+	}
 	if err != nil {
+		// 失败时恢复检查前状态；手动检查额外展示错误原因，保留已发现或已下载版本与重试入口。
+		m.state.Phase = previous.Phase
+		m.state.Version = previous.Version
+		m.state.Notes = previous.Notes
+		m.state.Downloaded = previous.Downloaded
+		m.state.Total = previous.Total
 		if manual {
-			m.state.Phase = "idle"
-			m.state.Version = ""
-			m.state.Notes = ""
 			m.state.Error = err.Error()
 		} else {
-			m.state.Phase = previous.Phase
-			m.state.Version = previous.Version
-			m.state.Notes = previous.Notes
 			m.state.Error = previous.Error
 		}
 		return m.statusLocked()
 	}
-	m.state.LastCheckedAt = time.Now().UnixMilli()
-	if release != nil {
-		m.state.Phase = "available"
-		m.state.Version = release.Version
-		m.state.Notes = release.Notes
-		m.state.Error = ""
+	now := time.Now()
+	m.lastCheckedTime = now
+	m.state.LastCheckedAt = now.UnixMilli()
+	m.state.Error = ""
+	if release == nil {
+		// 已发现或已暂存的更新目标在远端暂时不可见时仍保留，避免丢失用户可安装的版本。
+		if previous.Phase == "available" || previous.Phase == "ready" {
+			m.state.Phase = previous.Phase
+			m.state.Version = previous.Version
+			m.state.Notes = previous.Notes
+		} else {
+			m.state.Phase = "latest"
+			m.state.Version = ""
+			m.state.Notes = ""
+		}
+		return m.statusLocked()
+	}
+
+	m.state.Version = release.Version
+	m.state.Notes = release.Notes
+	// 复查结果与已暂存包版本一致时保留 ready（无需重下）；出现更高版本时回到 available 重新下载最新包。
+	if previous.Phase == "ready" && sameReleaseVersion(previous.Version, release.Version) {
+		m.state.Phase = "ready"
 	} else {
-		m.state.Phase = "latest"
-		m.state.Version = ""
-		m.state.Notes = ""
-		m.state.Error = ""
+		m.state.Phase = "available"
+		m.state.Downloaded = 0
+		m.state.Total = 0
 	}
 	return m.statusLocked()
 }
 
-// Download 启动已检查版本的下载；成功后仅进入 ready，必须再次明确确认才重启。
+// waitForCheckLocked 等待在途检查结束（释放锁等待后再加锁），使下载或重启基于最新检查目标。
+// 返回 false 表示管理器已关闭。
+func (m *Manager) waitForCheckLocked() bool {
+	for m.checkDone != nil && !m.closed {
+		done := m.checkDone
+		m.mu.Unlock()
+		select {
+		case <-done:
+		case <-m.ctx.Done():
+		}
+		m.mu.Lock()
+	}
+	return !m.closed
+}
+
+// Download 启动已检查版本的下载；若后台复查在途则先等待其完成，确保下载最新目标。成功后仅进入 ready，须再次确认才重启。
 func (m *Manager) Download() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || m.state.Phase != "available" {
+	if !m.waitForCheckLocked() || m.state.Phase != "available" {
 		return errors.New("请先检查可用更新，或等待当前下载完成")
 	}
 	m.state.Phase = "downloading"
@@ -230,6 +293,9 @@ func (m *Manager) Download() error {
 		err := m.backend.Download(m.ctx, func(done, total int64) { m.mu.Lock(); m.state.Downloaded = done; m.state.Total = total; m.mu.Unlock() })
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if m.closed {
+			return
+		}
 		if err != nil {
 			m.state.Phase = "available"
 			m.state.Error = err.Error()
@@ -240,11 +306,19 @@ func (m *Manager) Download() error {
 	return nil
 }
 
-// Restart 仅在下载校验成功后触发一次正常重启，沿用桌面退出时的网关及数据库收尾。
+// Restart 仅在下载校验成功后触发一次正常重启；若复查刚发现更高版本则提示先下载最新版本。
 func (m *Manager) Restart() error {
 	m.mu.Lock()
-	if m.closed || m.state.Phase != "ready" {
+	waited := m.checkDone != nil
+	if !m.waitForCheckLocked() {
 		m.mu.Unlock()
+		return errors.New("更新尚未下载并校验完成")
+	}
+	if m.state.Phase != "ready" {
+		m.mu.Unlock()
+		if waited {
+			return errors.New("发现更新版本，请先下载最新版本后再重启更新")
+		}
 		return errors.New("更新尚未下载并校验完成")
 	}
 	m.state.Phase = "restarting"
@@ -256,6 +330,19 @@ func (m *Manager) Restart() error {
 		return err
 	}
 	return nil
+}
+
+// sameReleaseVersion 比较版本标识（忽略前导 v），判断已暂存包是否就是最新目标。
+func sameReleaseVersion(a, b string) bool {
+	return trimVersionPrefix(a) == trimVersionPrefix(b)
+}
+
+// trimVersionPrefix 去除版本号前可选的 v 前缀。
+func trimVersionPrefix(v string) string {
+	if len(v) > 0 && (v[0] == 'v' || v[0] == 'V') {
+		return v[1:]
+	}
+	return v
 }
 
 // Close 拒绝新任务，取消在途下载并等待退出，之后桌面宿主才关闭其他资源。

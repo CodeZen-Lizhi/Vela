@@ -1343,10 +1343,15 @@ export interface Status {
   version: string;
   /** LastCheckedAt 是本次运行最近一次成功检查的 Unix 毫秒时间，零表示尚未成功。 */
   lastCheckedAt: number;
-  /** Notes 是纯文本显示的发行说明，不作为 HTML 执行。 */
+  /** Notes 是纯文本显示的发行说明（跨版本时含中间版本），不作为 HTML 执行。 */
   notes: string;
-  /** Phase 为 idle、checking、latest、available、downloading、ready 或 restarting。 */
+  /**
+   * Phase 为 idle、checking、latest、available、downloading、ready 或 restarting。
+   * 已有 available 或 ready 版本进行复查时保持原 Phase，避免界面可用操作闪烁。
+   */
   phase: string;
+  /** Checking 表示当前是否有检查任务在途（含保留原 Phase 的复查）。 */
+  checking: boolean;
   /** Downloaded 和 Total 是更新器报告的字节数，Total 为零时进度未知。 */
   downloaded: number;
   total: number;
@@ -1554,13 +1559,17 @@ export const VelaService = {
   cancelProviderModelTest(id: string): Promise<void> {
     return call("VelaService.CancelProviderModelTest", id);
   },
-  /** CheckApplicationUpdate 检查固定官方源，不接受前端提供下载地址。 */
+  /** CheckApplicationUpdate 检查固定官方源的最高可用版本，不接受前端提供下载地址。 */
   checkApplicationUpdate(): Promise<Status> {
     return call("VelaService.CheckApplicationUpdate");
   },
   /** CheckModelCatalog 按已保存策略触发到期检查，立即返回，关闭自动更新时不会联网。 */
   checkModelCatalog(): Promise<CatalogStatus> {
     return call("VelaService.CheckModelCatalog");
+  },
+  /** CheckStaleApplicationUpdate 在窗口恢复可见等时机按节流间隔触发后台复查，不下载、不重启。 */
+  checkStaleApplicationUpdate(): Promise<Status> {
+    return call("VelaService.CheckStaleApplicationUpdate");
   },
   /** CleanupRequestDetails 删除截止时间内的正文文件。 */
   cleanupRequestDetails(before: number): Promise<number> {
@@ -1614,7 +1623,7 @@ export const VelaService = {
   discardProviderAccountValidation(providerID: string, validationID: string): Promise<void> {
     return call("VelaService.DiscardProviderAccountValidation", providerID, validationID);
   },
-  /** DownloadApplicationUpdate 下载并验证已检查版本，下载完成后等待用户确认重启。 */
+  /** DownloadApplicationUpdate 下载并验证已检查的最新版本，下载完成后等待用户确认重启。 */
   downloadApplicationUpdate(): Promise<void> {
     return call("VelaService.DownloadApplicationUpdate");
   },
@@ -1801,7 +1810,7 @@ export const VelaService = {
   resetProviderKeyHealth(keyID: string): Promise<void> {
     return call("VelaService.ResetProviderKeyHealth", keyID);
   },
-  /** RestartApplicationUpdate 仅允许已校验完成的更新进入正常重启链路。 */
+  /** RestartApplicationUpdate 仅允许已校验完成且仍为最新目标的更新进入正常重启链路。 */
   restartApplicationUpdate(): Promise<void> {
     return call("VelaService.RestartApplicationUpdate");
   },

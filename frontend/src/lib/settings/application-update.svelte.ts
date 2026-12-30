@@ -10,7 +10,7 @@ export const applicationUpdate = $state({
 let revision = 0;
 let checking = 0;
 
-/** 读取宿主状态；后台检查在途时跳过，由检查结果直接更新同一状态。 */
+/** 读取宿主状态；手动检查在途时跳过，由检查结果直接更新同一状态。 */
 export async function refreshApplicationUpdate(): Promise<void> {
   if (checking > 0) return;
   const request = ++revision;
@@ -36,6 +36,7 @@ export function observeApplicationUpdate(): () => void {
   if (!isMyGo()) return () => {};
   let stopped = false;
   let reading = false;
+  let rechecking = false;
   const read = async (): Promise<void> => {
     if (stopped || reading) return;
     reading = true;
@@ -52,8 +53,22 @@ export function observeApplicationUpdate(): () => void {
       reading = false;
     }
   };
+  /** 窗口恢复可见时通知宿主做节流复查，保证切回应用时能及时拿到更高版本而不只依赖 15 分钟周期。 */
+  const recheckStale = (): void => {
+    if (stopped || rechecking || checking > 0) return;
+    rechecking = true;
+    void VelaService.checkStaleApplicationUpdate()
+      .then((status) => {
+        if (!stopped && checking === 0) applicationUpdate.status = status;
+      })
+      .catch(() => {})
+      .finally(() => { rechecking = false; });
+  };
   const visible = (): void => {
-    if (!document.hidden) void read();
+    if (!document.hidden) {
+      void read();
+      recheckStale();
+    }
   };
   // 启动后的首次后台检查在宿主中延迟执行，短暂后再同步一次以尽快显示新版提示。
   const startup = setTimeout(() => void read(), 8_000);

@@ -2,7 +2,13 @@ package updates
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -162,9 +168,11 @@ func TestDownloadRequiresExplicitRestart(t *testing.T) {
 	}
 	close(b.finish)
 	waitPhase(t, m, "ready")
-	m.Check()
-	if b.restarts.Load() != 0 || b.checks.Load() != 1 {
-		t.Fatal("完成前自动重启或检查覆盖")
+	if s := m.Check(); s.Phase != "ready" || s.Version != "2.0.0" {
+		t.Fatalf("同一版本复查不应破坏已暂存状态: %+v", s)
+	}
+	if b.restarts.Load() != 0 {
+		t.Fatal("完成前自动重启")
 	}
 	if err := m.Restart(); err != nil {
 		t.Fatal(err)
@@ -235,19 +243,142 @@ func TestNoNewRelease(t *testing.T) {
 	}
 }
 
-// TestAutomaticCheckDiscoversUpdateWithoutDownload 验证后台只发现版本，不下载或重启。
+// TestAutomaticCheckDiscoversUpdateWithoutDownload 验证后台只发现版本，且在 available 状态下持续复查更高版本而不自动下载或重启。
 func TestAutomaticCheckDiscoversUpdateWithoutDownload(t *testing.T) {
+	b := &automaticBackend{release: &Release{Version: "2.0.0", Notes: "V1 notes"}}
+	m := New("1.0.0", b)
+	defer m.Close()
+	m.startAutomatic(time.Millisecond, 15*time.Millisecond)
+	state := waitPhase(t, m, "available")
+	if state.LastCheckedAt <= 0 || state.Version != "2.0.0" || state.Notes != "V1 notes" {
+		t.Fatal(state)
+	}
+	// 客户端已发现 V1 后，线上又发布 V2；后台周期复查应直接升级为 V2 提示，无需先装 V1。
+	b.mu.Lock()
+	b.release = &Release{Version: "3.0.0", Notes: "V2 notes"}
+	b.mu.Unlock()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if s := m.Status(); s.Phase == "available" && s.Version == "3.0.0" {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	state = m.Status()
+	if state.Phase != "available" || state.Version != "3.0.0" || state.Notes != "V2 notes" {
+		t.Fatalf("后台复查未发现更高版本: %+v", state)
+	}
+	if b.downloads.Load() != 0 || b.restarts.Load() != 0 {
+		t.Fatalf("后台复查越过下载或重启边界: checks=%d downloads=%d restarts=%d", b.checks.Load(), b.downloads.Load(), b.restarts.Load())
+	}
+}
+
+// TestRecheckFindsNewerVersionReplacesReady 验证 V1 已下载待重启（ready）后线上发布 V2，复查会直接切换为下载 V2。
+func TestRecheckFindsNewerVersionReplacesReady(t *testing.T) {
+	b := &fakeBackend{
+		release: &Release{Version: "2.0.0", Notes: "V1"},
+		started: make(chan struct{}), finish: make(chan struct{}),
+	}
+	m := New("1.0.0", b)
+	defer m.Close()
+	if s := m.Check(); s.Phase != "available" || s.Version != "2.0.0" {
+		t.Fatal(s)
+	}
+	if err := m.Download(); err != nil {
+		t.Fatal(err)
+	}
+	<-b.started
+	close(b.finish)
+	waitPhase(t, m, "ready")
+
+	// 后台复查在 ready 状态下不闪烁 checking，仍保持可用状态。
+	b.release = &Release{Version: "3.0.0", Notes: "V2"}
+	if s := m.check(false); s.Phase != "available" || s.Version != "3.0.0" || s.Notes != "V2" || s.Checking {
+		t.Fatalf("ready 复查发现 V2 后未回到待下载状态: %+v", s)
+	}
+	// 旧 V1 暂存包不能直接重启；必须下载 V2 后才能重启。
+	if err := m.Restart(); err == nil {
+		t.Fatal("发现 V2 后仍允许重启到旧暂存版本 V1")
+	}
+	b.started = make(chan struct{})
+	b.finish = make(chan struct{})
+	if err := m.Download(); err != nil {
+		t.Fatal(err)
+	}
+	<-b.started
+	close(b.finish)
+	waitPhase(t, m, "ready")
+	if err := m.Restart(); err != nil || b.restarts.Load() != 1 {
+		t.Fatalf("下载最新 V2 后重启失败: err=%v restarts=%d", err, b.restarts.Load())
+	}
+}
+
+// TestRecheckFailurePreservesDiscoveredAndReady 验证 available/ready 下自动复查失败静默保留原状态，手动失败显示原因。
+func TestRecheckFailurePreservesDiscoveredAndReady(t *testing.T) {
 	b := &automaticBackend{release: &Release{Version: "2.0.0", Notes: "notes"}}
 	m := New("1.0.0", b)
 	defer m.Close()
-	m.startAutomatic(time.Millisecond, 2*time.Millisecond)
-	state := waitPhase(t, m, "available")
-	if state.LastCheckedAt <= 0 || state.Version != "2.0.0" || state.Notes != "notes" {
-		t.Fatal(state)
+	m.Check()
+	b.mu.Lock()
+	b.checkError = errors.New("offline")
+	b.mu.Unlock()
+	if s := m.check(false); s.Phase != "available" || s.Version != "2.0.0" || s.Notes != "notes" || s.Error != "" || s.Checking {
+		t.Fatalf("后台复查失败覆盖了可用版本: %+v", s)
 	}
-	time.Sleep(20 * time.Millisecond)
-	if b.checks.Load() != 1 || b.downloads.Load() != 0 || b.restarts.Load() != 0 {
-		t.Fatalf("后台发现越过边界: checks=%d downloads=%d restarts=%d", b.checks.Load(), b.downloads.Load(), b.restarts.Load())
+	if s := m.Check(); s.Phase != "available" || s.Version != "2.0.0" || s.Error != "offline" || s.Checking {
+		t.Fatalf("手动复查失败未保留版本或错误原因: %+v", s)
+	}
+}
+
+// TestCheckIfStaleThrottlesRecentCheck 验证窗口恢复可见触发的节流复查不会在上次成功检查后立即重复请求。
+func TestCheckIfStaleThrottlesRecentCheck(t *testing.T) {
+	b := &fakeBackend{release: &Release{Version: "2.0.0"}}
+	m := New("1.0.0", b)
+	defer m.Close()
+	m.CheckIfStale()
+	first := b.checks.Load()
+	if first != 1 {
+		t.Fatalf("首次可见检查次数=%d", first)
+	}
+	m.CheckIfStale()
+	if b.checks.Load() != first {
+		t.Fatalf("节流窗口内重复发起了检查: %d", b.checks.Load())
+	}
+	// 手动检查不受节流限制，用户随时可立即检查最新版本。
+	m.Check()
+	if b.checks.Load() != first+1 {
+		t.Fatalf("手动检查被节流拦截: %d", b.checks.Load())
+	}
+}
+
+// TestDownloadWaitsForInflightRecheck 验证复查在途时点击下载会等待复查完成，下载复查确认的最新版本而非并发覆盖。
+func TestDownloadWaitsForInflightRecheck(t *testing.T) {
+	b := &automaticBackend{release: &Release{Version: "2.0.0"}}
+	m := New("1.0.0", b)
+	defer m.Close()
+	m.Check()
+
+	// 新一轮复查阻塞在更新源读取，此时更新目标改为 V2。
+	b.started = make(chan struct{}, 4)
+	b.finish = make(chan struct{})
+	b.mu.Lock()
+	b.release = &Release{Version: "3.0.0"}
+	b.mu.Unlock()
+	go m.check(false)
+	select {
+	case <-b.started:
+	case <-time.After(time.Second):
+		t.Fatal("复查未开始")
+	}
+	downloadErr := make(chan error, 1)
+	go func() { downloadErr <- m.Download() }()
+	close(b.finish)
+	if err := <-downloadErr; err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, m, "ready")
+	if s := m.Status(); s.Version != "3.0.0" {
+		t.Fatalf("下载目标未更新为最新复查版本: %+v", s)
 	}
 }
 
@@ -311,5 +442,96 @@ func TestAutomaticCheckRepeatsWhileLatest(t *testing.T) {
 	}
 	if b.downloads.Load() != 0 || b.restarts.Load() != 0 {
 		t.Fatal("后台周期检查触发下载或重启")
+	}
+}
+
+// sourceTestBackend 将真实 githubReleaseSource 接入 Manager 状态机（测试二进制非打包 App，绕过 mygo.Updater.Enabled 限制）。
+type sourceTestBackend struct {
+	source      *githubReleaseSource
+	current     string
+	prereleases bool
+	release     *Release
+}
+
+func (b *sourceTestBackend) Enabled() bool { return true }
+
+func (b *sourceTestBackend) Check(ctx context.Context) (*Release, error) {
+	body, err := b.source.Manifest(ctx, b.prereleases)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return nil, err
+	}
+	var manifest manifestFile
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, err
+	}
+	target, targetOK := parseSemanticVersion(releaseTagPrefix + manifest.Version)
+	cur, _ := parseSemanticVersion(releaseTagPrefix + b.current)
+	if manifest.Version == "" || manifest.Version == "0.0.0" || !targetOK || compareSemanticVersion(target, cur) <= 0 {
+		b.release = nil
+		return nil, nil
+	}
+	notes := b.source.aggregateNotes(ctx, b.current, manifest.Version, manifest.Notes, b.prereleases)
+	b.release = &Release{Version: manifest.Version, Notes: notes}
+	return b.release, nil
+}
+
+func (b *sourceTestBackend) Download(context.Context, func(int64, int64)) error { return nil }
+func (b *sourceTestBackend) Restart() error                                     { return nil }
+
+// TestEndToEndCrossVersionLatestDiscovery 验证真实源与状态机组合：V0 先看到 V1，线上随后发布 V2 且顺序错乱，复查后直接给出 V2 及 V2+V1 说明。
+func TestEndToEndCrossVersionLatestDiscovery(t *testing.T) {
+	published := []string{"v0.1.0"}
+	notes := map[string]string{"v0.1.0": "V1 变更", "v0.2.0": "V2 变更", "v0.3.0": "V3 变更"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/"+githubRepository+"/releases":
+			// 模拟页面乱序展示，版本最高的不放在第一条。
+			sections := make([]string, 0, len(published))
+			for i := len(published) - 1; i >= 0; i-- {
+				sections = append(sections, releaseSectionFor(published[i], true))
+			}
+			// 首条放中间版本，制造“不是第一条就最高”的场景。
+			if len(published) >= 2 {
+				sections[0], sections[len(sections)/2] = sections[len(sections)/2], sections[0]
+			}
+			_, _ = io.WriteString(w, releasesPageFor(0, sections...))
+		default:
+			if strings.HasSuffix(r.URL.Path, "/update-darwin-arm64.json") {
+				tag := strings.Split(strings.TrimPrefix(r.URL.Path, "/"+githubRepository+"/releases/download/"), "/")[0]
+				_, _ = io.WriteString(w, fmt.Sprintf(`{"version":%q,"notes":%q,"url":"a","signature":"s"}`, strings.TrimPrefix(tag, releaseTagPrefix), notes[tag]))
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	src := newGitHubReleaseSourceFor(server.Client(), server.URL, githubRepository, "darwin-arm64")
+	backend := &sourceTestBackend{source: src, current: "0.0.9", prereleases: true}
+	m := New("0.0.9", backend)
+	defer m.Close()
+
+	if s := m.Check(); s.Phase != "available" || s.Version != "0.1.0" {
+		t.Fatalf("首次应只发现 V1: %+v", s)
+	}
+	// 线上连发 V2 和 V3，且 15 秒候选缓存尚未过期也能通过过期时间后或清理缓存发现；模拟 15 分钟周期到时缓存自然过期。
+	published = append(published, "v0.3.0", "v0.2.0")
+	src.mu.Lock()
+	src.candidatesAt = time.Now().Add(-time.Minute)
+	src.mu.Unlock()
+
+	state := m.check(false)
+	if state.Phase != "available" || state.Version != "0.3.0" {
+		t.Fatalf("线上更新到 V3 后未直接提示最高版本: %+v", state)
+	}
+	for _, want := range []string{"0.3.0\nV3 变更", "0.2.0\nV2 变更", "0.1.0\nV1 变更"} {
+		if !strings.Contains(state.Notes, want) {
+			t.Fatalf("跨版本更新说明缺少 %q:\n%s", want, state.Notes)
+		}
 	}
 }
